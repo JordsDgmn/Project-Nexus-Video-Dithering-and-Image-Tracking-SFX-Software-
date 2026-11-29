@@ -15,6 +15,8 @@ import cv2
 import numpy as np
 from tkinterdnd2 import DND_FILES, TkinterDnD
 
+from creative_panel import MODES as CREATIVE_MODES, TITLES as CREATIVE_TITLES, CreativePanel
+from creative_settings import COLLAGE
 from dots_effect import DOTS
 from dots_panel import DotsPanel
 from graphics_panel import GraphicsPanel
@@ -43,7 +45,7 @@ ACCENT = "#78edbe"
 class TrackingApp(TkinterDnD.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Project Nexus — Live Studio v2")
+        self.title("Project Nexus — Live Studio v3")
         self.geometry("1100x780")
         self.minsize(920, 650)
         self.configure(bg=BG)
@@ -52,6 +54,8 @@ class TrackingApp(TkinterDnD.Tk):
         self.anchor = self.box = self.selection = None
         self.result = self.play_job = self.scrub_job = self.preview_poll = None
         self.clip = self.displayed = self.inspector = self.dots_panel = self.graphics_panel = None
+        self.creative_panel = self.preview_bounds = None
+        self.placing_tile = False
         self.worker = PreviewWorker()
         self.preview_token = self.pending_since = None
         self.refresh_job = None
@@ -70,6 +74,7 @@ class TrackingApp(TkinterDnD.Tk):
         self.events = Queue()
         defaults = FULL_FRAME_LOOKS[CLEAN]
         self.dots, self.graphics = defaults.dots, defaults.graphics
+        self.ascii_art, self.outline_art, self.collage_art = defaults.ascii_art, defaults.outline_art, defaults.collage_art
         self.mode = tk.StringVar(value=defaults.mode)
         self.target = tk.StringVar(value=AUTO)
         self.quality = tk.StringVar(value=defaults.quality)
@@ -93,6 +98,7 @@ class TrackingApp(TkinterDnD.Tk):
         self.timeline_value = tk.DoubleVar(value=0)
         self.timeline_label = tk.StringVar(value="00:00 / —")
         self.compare = tk.BooleanVar(value=False)
+        self.preview_loop = tk.BooleanVar(value=True)
         self.advanced_visible = False
         self.artwork = ""
         self.corners = []
@@ -148,15 +154,20 @@ class TrackingApp(TkinterDnD.Tk):
                                   command=self.on_scrub, state="disabled", takefocus=True)
         self.scrubber.pack(side="left", fill="x", expand=True)
         self.label(timeline, textvariable=self.timeline_label, color=MUTED, width=16).pack(side="left", padx=9)
-        self.compare_button = ttk.Checkbutton(timeline, text="Original", variable=self.compare,
+        toggles = tk.Frame(timeline, bg=BG)
+        toggles.pack(side="right")
+        self.compare_button = ttk.Checkbutton(toggles, text="Original", variable=self.compare,
                                                command=self.toggle_original, state="disabled")
-        self.compare_button.pack(side="right")
+        self.compare_button.pack(anchor="w")
+        self.loop_button = ttk.Checkbutton(toggles, text="Loop", variable=self.preview_loop)
+        self.loop_button.pack(anchor="w")
         bar = tk.Frame(bottom, bg=BG)
         bar.pack(fill="x", pady=(8, 7))
         self.effects = self.combo(bar, "Look", self.mode, MODES, 18)
         self.effects.bind("<<ComboboxSelected>>", self.choose_look)
         self.look_button = self.button(bar, "Play preview", self.preview_look, "disabled")
         self.look_button.pack(side="left")
+        self.creative_button = ttk.Button(bar, text="Look settings…", command=self.open_creative)
         self.preview_button = self.button(bar, "Watch export", self.play_preview, "disabled")
         self.preview_button.pack(side="left", padx=(12, 6))
         self.result_button = self.button(bar, "Open MP4", self.open_result, "disabled")
@@ -238,7 +249,7 @@ class TrackingApp(TkinterDnD.Tk):
         self.label(files, text="Output size applies only to the exported video.", color=MUTED).pack(side="left")
         self.setting_buttons = (
             self.reset, self.opacity_field, self.detail_field, self.tint_button,
-            self.load_button, self.save_button, *self.motion_fields, *self.layer_fields,
+            self.load_button, self.save_button, self.loop_button, *self.motion_fields, *self.layer_fields,
         )
         self.setting_combos = (self.targets, self.effects, self.sizes, self.presets, self.preview_menu)
 
@@ -256,7 +267,7 @@ class TrackingApp(TkinterDnD.Tk):
             self.inspector.lift()
 
     def open_graphics(self):
-        if self.mode.get() not in GRAPHIC_MODES or self.busy:
+        if self.mode.get() not in (*GRAPHIC_MODES, COLLAGE) or self.busy:
             return
         if self.graphics_panel is None:
             self.graphics_panel = GraphicsPanel(self, self.current_look())
@@ -265,7 +276,7 @@ class TrackingApp(TkinterDnD.Tk):
             self.graphics_panel.lift()
 
     def apply_graphics(self, config, values):
-        if self.busy or self.mode.get() not in GRAPHIC_MODES:
+        if self.busy or self.mode.get() not in (*GRAPHIC_MODES, COLLAGE):
             raise ValueError("Live controls are available in the tracking looks before export.")
         look = with_settings(self.current_look(), graphics=config, **values).validate()
         self.graphics = look.graphics
@@ -273,6 +284,30 @@ class TrackingApp(TkinterDnD.Tk):
         for key in ("opacity", "tracking_speed", "min_boxes", "max_boxes", "links", "labels", "trails"):
             getattr(self, key).set(getattr(look, key))
         self.schedule_refresh()
+
+    def open_creative(self):
+        if self.mode.get() not in CREATIVE_MODES or self.busy:
+            return
+        if self.creative_panel is None:
+            try:
+                look = self.current_look()
+            except ValueError as error:
+                self.status.set(str(error))
+                return
+            self.creative_panel = CreativePanel(self, look)
+        else:
+            self.creative_panel.deiconify()
+            self.creative_panel.lift()
+
+    def apply_creative(self, **changes):
+        if self.busy or self.mode.get() not in CREATIVE_MODES:
+            raise ValueError("Open the appropriate look before editing its settings.")
+        updated = with_settings(self.current_look(), **changes).validate()
+        changed = any(getattr(self, key) != getattr(updated, key) for key in changes)
+        for key in changes:
+            setattr(self, key, getattr(updated, key))
+        if changed:
+            self.schedule_refresh()
 
     def open_dots(self):
         if self.mode.get() != DOTS or self.busy:
@@ -348,7 +383,8 @@ class TrackingApp(TkinterDnD.Tk):
                 animation_speed=self.animation_speed.get(), min_boxes=self.min_boxes.get(),
                 max_boxes=self.max_boxes.get(), links=self.links.get(), labels=self.labels.get(),
                 trails=self.trails.get(), crops=self.crops.get(), dots=self.dots,
-                graphics=self.graphics,
+                graphics=self.graphics, ascii_art=self.ascii_art,
+                outline_art=self.outline_art, collage_art=self.collage_art,
             ).validate()
         except tk.TclError as error:
             raise ValueError("Complete the numeric settings before applying or saving this look.") from error
@@ -356,7 +392,16 @@ class TrackingApp(TkinterDnD.Tk):
     def change_effect(self, _event=None):
         is_dots = self.mode.get() == DOTS
         self.dots_button.configure(state="normal" if is_dots and not self.busy else "disabled")
-        is_graphics = self.mode.get() in GRAPHIC_MODES
+        is_graphics = self.mode.get() in (*GRAPHIC_MODES, COLLAGE)
+        creative = self.mode.get() in CREATIVE_MODES
+        if self.creative_panel is not None and self.creative_panel.mode != self.mode.get():
+            self.creative_panel.close()
+        if creative:
+            self.creative_button.configure(text=CREATIVE_TITLES[self.mode.get()] + "…")
+            if not self.creative_button.winfo_manager():
+                self.creative_button.pack(side="left", padx=(7, 0), after=self.look_button)
+        else:
+            self.creative_button.pack_forget()
         self.graphics_button.configure(state="normal" if is_graphics and not self.busy else "disabled")
         if not is_graphics and self.graphics_panel is not None:
             self.graphics_panel.close()
@@ -406,7 +451,10 @@ class TrackingApp(TkinterDnD.Tk):
                 getattr(self, field).set(getattr(look, field))
             self.tint, self.artwork = look.tint, look.artwork
             self.dots, self.graphics = look.dots, look.graphics
-            if self.graphics_panel is not None and look.mode in GRAPHIC_MODES:
+            self.ascii_art, self.outline_art, self.collage_art = look.ascii_art, look.outline_art, look.collage_art
+            if self.creative_panel is not None and self.creative_panel.mode == look.mode:
+                self.creative_panel.synchronize(look)
+            if self.graphics_panel is not None and look.mode in (*GRAPHIC_MODES, COLLAGE):
                 self.graphics_panel.synchronize(look)
             if self.dots_panel is not None and look.mode == DOTS:
                 self.dots_panel.set_settings(self.dots)
@@ -423,14 +471,17 @@ class TrackingApp(TkinterDnD.Tk):
             raise ValueError("Check the highlighted settings in Soft Dots.")
         if self.graphics_panel is not None and not self.graphics_panel.flush():
             raise ValueError("Check the settings in Live controls.")
-        return NexusPreset(self.current_look(), self.target.get(), self.preview_quality.get()).validate()
+        if self.creative_panel is not None and not self.creative_panel.flush():
+            raise ValueError("Check the settings in the look panel.")
+        return NexusPreset(self.current_look(), self.target.get(), self.preview_quality.get(),
+                           self.preview_loop.get()).validate()
 
     def remember_settings(self, settings=None, name=None):
         if settings is None:
             mode = self.active_mode
             default = FULL_FRAME_LOOKS.get(mode, Look(mode))
             settings = NexusPreset(with_settings(default, quality=self.quality.get()),
-                                   self.active_target, self.preview_quality.get())
+                                   self.active_target, self.preview_quality.get(), self.preview_loop.get())
         self.saved_settings = settings
         self.preset_label.set(name or "")
 
@@ -455,6 +506,7 @@ class TrackingApp(TkinterDnD.Tk):
         if not self.confirm_replace(f"load {name}", settings):
             return False
         self.preview_quality.set(settings.preview)
+        self.preview_loop.set(settings.loop)
         self.adaptive = AdaptivePreview()
         self.set_look(settings.look, target=settings.target)
         self.remember_settings(settings, name)
@@ -470,7 +522,7 @@ class TrackingApp(TkinterDnD.Tk):
                 settings = load_settings(path) if path.is_file() else FIRST_PRESET
             else:
                 look = PRESETS[name]
-                settings = NexusPreset(look, default_target(look), self.preview_quality.get())
+                settings = NexusPreset(look, default_target(look), self.preview_quality.get(), self.preview_loop.get())
             self.use_preset(settings, name)
         except (OSError, ValueError) as error:
             messagebox.showerror("Could not load preset", str(error), parent=self)
@@ -644,6 +696,7 @@ class TrackingApp(TkinterDnD.Tk):
         self.selection = None
         width, height = canvas.winfo_width(), canvas.winfo_height()
         if frame is None:
+            self.preview_bounds = None
             canvas.create_text(width / 2, height / 2 - 10, text="Drop a video here",
                                fill=TEXT, font=("Segoe UI", 23, "bold"))
             canvas.create_text(width / 2, height / 2 + 28, text="or click Open video",
@@ -653,6 +706,7 @@ class TrackingApp(TkinterDnD.Tk):
         scale = min(width / source_w, height / source_h)
         w, h = max(1, int(source_w * scale)), max(1, int(source_h * scale))
         x, y = (width - w) // 2, (height - h) // 2
+        self.preview_bounds = (x, y, w, h)
         rgb = cv2.cvtColor(cv2.resize(frame, (w, h)), cv2.COLOR_BGR2RGB)
         self.image = tk.PhotoImage(data=f"P6\n{w} {h}\n255\n".encode() + rgb.tobytes(), format="PPM")
         canvas.create_image(x, y, image=self.image, anchor="nw")
@@ -680,6 +734,12 @@ class TrackingApp(TkinterDnD.Tk):
         return max(x, min(event.x, x + w)), max(y, min(event.y, y + h))
 
     def press(self, event):
+        if self.placing_tile and self.creative_panel is not None and self.preview_bounds is not None:
+            x, y, w, h = self.preview_bounds
+            if x <= event.x <= x+w and y <= event.y <= y+h:
+                self.placing_tile = False
+                self.creative_panel.place(round(100*(event.x-x)/w), round(100*(event.y-y)/h))
+            return
         if (self.first is None or self.busy or self.loading_clip or self.displayed is not None
                 or self.target.get() == AUTO):
             return
@@ -784,6 +844,9 @@ class TrackingApp(TkinterDnD.Tk):
             self.dots_panel.close()
         if self.graphics_panel is not None:
             self.graphics_panel.close()
+        if self.creative_panel is not None:
+            self.creative_panel.close()
+        self.creative_button.configure(state="disabled")
         self.dots_button.configure(state="disabled")
         self.graphics_button.configure(state="disabled")
         self.result = None
@@ -855,6 +918,7 @@ class TrackingApp(TkinterDnD.Tk):
                 widget.configure(state="normal")
             self.reset.configure(state="disabled" if self.target.get() == AUTO else "normal")
             self.change_effect()
+            self.creative_button.configure(state="normal")
             self.scrubber.configure(state="normal" if self.clip.frames > 1 else "disabled")
             self.first_button.configure(state="normal")
             self.compare_button.configure(state="normal")
@@ -1082,6 +1146,8 @@ class TrackingApp(TkinterDnD.Tk):
             elif kind == "frame":
                 self.preview_stats = latency * 1000
                 self.show_preview_frame(*data, latency)
+            elif kind == "end" and self.preview_playing and self.preview_loop.get() and self.position > 0:
+                self.restart_preview_loop()
             else:
                 opening = self.loading_clip
                 self.loading_clip = False
@@ -1119,8 +1185,13 @@ class TrackingApp(TkinterDnD.Tk):
                 self.preview_fps = None
             self.last_presented = now
             if total and frame + 1 >= total:
-                self.pause_preview()
-                self.activity = "Ready"
+                if total > 1 and self.preview_loop.get():
+                    self.activity = "Playing preview"
+                    self.play_job = self.after(max(1, round(1000 / (self.clip.fps or 30))),
+                                               self.restart_preview_loop)
+                else:
+                    self.pause_preview()
+                    self.activity = "Ready"
             else:
                 self.activity = "Playing preview"
                 rate = self.clip.fps or 30
@@ -1135,6 +1206,14 @@ class TrackingApp(TkinterDnD.Tk):
         height, width = image.shape[:2]
         speed = f" · {self.preview_fps:.0f} fps" if self.preview_playing and self.preview_fps else ""
         self.preview_info.set(f"{width} × {height}{speed}")
+
+    def restart_preview_loop(self):
+        self.play_job = None
+        if self.preview_playing and self.preview_loop.get():
+            self.preview_clock = time.monotonic(), 0
+            self.request_frame(0)
+        else:
+            self.pause_preview()
 
     def can_skip_preview_frames(self):
         return self.preview_channel == "export" or self.active_target == AUTO or self.compare.get()
@@ -1166,6 +1245,8 @@ class TrackingApp(TkinterDnD.Tk):
                 self.dots_panel.close()
             if self.graphics_panel is not None:
                 self.graphics_panel.close()
+            if self.creative_panel is not None:
+                self.creative_panel.close()
             self.destroy()
 
 

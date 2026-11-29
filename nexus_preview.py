@@ -9,6 +9,8 @@ from threading import Condition, Thread
 import cv2
 import numpy as np
 
+from collage_art import CollageMedia
+from creative_settings import COLLAGE
 from dots_effect import DOTS, DotsRenderer
 from graphics_settings import needs_scene_tracks
 from scene_effects import SCENE_MODES, SceneTracker, paint_scene
@@ -112,6 +114,7 @@ def preview_size(frame, edge):
 class Stream:
     def __init__(self, spec):
         self.spec = spec
+        self.media = CollageMedia()
         self.capture = cv2.VideoCapture(str(spec.path))
         if not self.capture.isOpened():
             self.close()
@@ -141,6 +144,9 @@ class Stream:
             if (previous.selection, previous.planar) != (spec.selection, spec.planar):
                 return False
             if self.auto:
+                if new.mode != COLLAGE:
+                    self.media.limit(set())
+                    self.media.anchors.clear()
                 track = needs_scene_tracks(new)
                 if track and (track != self.track or previous.edge != spec.edge
                               or old.graphics.detection_key() != new.graphics.detection_key()
@@ -166,7 +172,8 @@ class Stream:
         frame = self.raw
         if self.auto:
             return paint_scene(frame, self.tracks if self.track else (), self.spec.look, self.index, self.fps,
-                               self.tracker.crop_ids if self.track and self.tracker is not None else None)
+                               self.tracker.crop_ids if self.track and self.tracker is not None else None,
+                               self.media)
         if self.dots is not None:
             return self.dots.frame(frame)
         if self.manual:
@@ -182,6 +189,7 @@ class Stream:
 
     def close(self):
         self.capture.release()
+        self.media.close()
 
     def jump(self, index):
         self.capture.set(cv2.CAP_PROP_POS_FRAMES, index)
@@ -197,6 +205,7 @@ class Stream:
             return self.last
         if self.track and (self.tracker is None or target < self.index or target > self.index + 15):
             self.jump(max(0, target - 10))
+            self.media.anchors.clear()
             self.tracker = SceneTracker(self.spec.look.detail, self.spec.look)
         elif self.manual and (self.iterator is None or target < self.index):
             self.jump(0)

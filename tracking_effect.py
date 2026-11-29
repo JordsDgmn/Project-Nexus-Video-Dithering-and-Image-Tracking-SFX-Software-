@@ -9,6 +9,7 @@ import tempfile
 import cv2
 import numpy as np
 
+from collage_art import CollageMedia
 from dots_effect import DOTS, DotsRenderer
 from graphics_settings import needs_scene_tracks
 from nexus_video import H264Writer, verify_h264
@@ -48,6 +49,7 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
     dots = DotsRenderer(look.dots) if is_dots else None
     scene = SceneTracker(look.detail, look) if automatic and has_data else None
 
+    media = CollageMedia()
     capture = cv2.VideoCapture(str(source))
     try:
         fps = capture.get(cv2.CAP_PROP_FPS)
@@ -123,7 +125,7 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
                             if resize:
                                 region = [transform_track(track, factors) for track in region]
                             frame = paint_scene(frame, region, look, index, fps,
-                                                scene.crop_ids if scene is not None else None)
+                                                scene.crop_ids if scene is not None else None, media)
                         elif is_dots:
                             frame = dots.frame(frame)
                         else:
@@ -156,3 +158,4 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
         return count, lost
     finally:
         capture.release()
+        media.close()

@@ -1,11 +1,12 @@
 """Live controls for the automatic tracking looks."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import tkinter as tk
 from tkinter import colorchooser, ttk
 
+from creative_settings import COLLAGE
 from graphics_settings import (
-    ASCII, ASCII_BACKDROPS, ASCII_COLORS, DETECTORS, LINES, MARKS, SHAPES, TEXT_SOURCES,
+    DETECTORS, LINES, MARKS, PATH_MOTIONS, SHAPES, TEXT_SOURCES,
     TEXT_SPLITS, TEXT_STYLES, Graphics,
 )
 
@@ -24,7 +25,7 @@ class GraphicsPanel(tk.Toplevel):
         self.valid = True
         self.variables = {}
         for key, value in asdict(look.graphics).items():
-            if key != "custom_text":
+            if key != "custom_text" and not key.startswith("ascii_"):
                 self.add_variable(key, value)
         for key in ("opacity", "min_boxes", "max_boxes", "tracking_speed", "links", "labels", "trails", "tint"):
             self.add_variable(key, getattr(look, key))
@@ -32,7 +33,7 @@ class GraphicsPanel(tk.Toplevel):
         self.tabs = ttk.Notebook(self)
         self.tabs.pack(fill="both", expand=True, padx=12, pady=(12, 8))
         for name, builder in (("Detection", self.detection), ("Marks & links", self.marks),
-                              ("Text", self.text), ("ASCII", self.ascii_page)):
+                              ("Text", self.text), ("Line motion", self.motion_page)):
             frame = ttk.Frame(self.tabs, padding=10)
             frame.columnconfigure(1, weight=1)
             self.tabs.add(frame, text=name)
@@ -40,13 +41,16 @@ class GraphicsPanel(tk.Toplevel):
         self.words.insert("1.0", look.graphics.custom_text)
         self.words.edit_modified(False)
         self.words.bind("<<Modified>>", self.text_changed)
-        if look.mode == ASCII:
-            self.tabs.select(3)
+        self.configure_tabs(look.mode)
         bottom = ttk.Frame(self, padding=(10, 4))
         bottom.pack(fill="x", padx=12, pady=(0, 9))
         self.message = tk.StringVar(value="Changes update the preview while it plays.")
         ttk.Label(bottom, textvariable=self.message, wraplength=480).pack(side="left", fill="x", expand=True)
         ttk.Button(bottom, text="Close", command=self.finish).pack(side="right")
+
+    def configure_tabs(self, mode):
+        for tab in self.tabs.tabs()[1:]:
+            self.tabs.tab(tab, state="hidden" if mode == COLLAGE else "normal")
 
     def add_variable(self, key, value):
         cls = tk.BooleanVar if type(value) is bool else tk.IntVar if type(value) is int else tk.StringVar
@@ -102,13 +106,19 @@ class GraphicsPanel(tk.Toplevel):
         self.words.configure(yscrollcommand=scroll.set)
         self.note(tab, 7, "Paste lyrics or any text here. Custom labels stay assigned to the same track ID.")
 
-    def ascii_page(self, tab):
-        self.slider(tab, 0, "Glyph size", "ascii_size", 5, 40)
-        self.select(tab, 1, "Glyph color", "ascii_color", ASCII_COLORS)
-        self.select(tab, 2, "Backdrop", "ascii_backdrop", ASCII_BACKDROPS)
-        self.entry(tab, 3, "Glyph ramp", "ascii_ramp")
-        self.switches(tab, 4, (("Ordered dithering", "ascii_dither"),))
-        self.note(tab, 5, "ASCII texture uses this ramp from light to dense. A leading space leaves the darkest cells empty.")
+    def motion_page(self, tab):
+        self.select(tab, 0, "Animation pattern", "path_motion", PATH_MOTIONS)
+        for row, (label, key, lo, hi) in enumerate((
+            ("Vector & link width %", "vector_width", 5, 300),
+            ("Vertices", "vertices", 2, 24), ("Branches per path", "branches", 0, 6),
+            ("Motion amount %", "path_amount", 0, 100), ("Path speed %", "path_speed", 0, 250),
+            ("Curve / branch bend %", "path_bend", 0, 100),
+        ), 1):
+            self.slider(tab, row, label, key, lo, hi)
+        self.note(tab, 7, "Width below 100% reduces the antialiased stroke, including below one pixel. Box stroke is separate.")
+        self.note(tab, 8, "Vertices shape curves, glitches and traveling dashes. Branches grow from the parent path.")
+        self.note(tab, 9, "Pulse fades, Stretch changes reach, Sway bends and Glitch changes angles in steps. "
+                          "Path speed multiplies the global Animation setting. Zero freezes the animation.")
 
     def color(self):
         try:
@@ -190,9 +200,9 @@ class GraphicsPanel(tk.Toplevel):
                 self.syncing = True
                 self.variables["label_source"].set("Custom")
                 self.syncing = False
-            keys = asdict(Graphics())
-            config = Graphics(**{key: values.pop(key) for key in keys if key != "custom_text"},
-                              custom_text=words).validate()
+            keys = asdict(Graphics()).keys() & values.keys()
+            config = replace(self.app.graphics, **{key: values.pop(key) for key in keys},
+                             custom_text=words).validate()
             self.app.apply_graphics(config, values)
         except (tk.TclError, ValueError) as error:
             self.message.set(str(error))
@@ -204,12 +214,13 @@ class GraphicsPanel(tk.Toplevel):
 
     def synchronize(self, look):
         self.valid = True
+        self.configure_tabs(look.mode)
         if self.pending is not None:
             self.after_cancel(self.pending)
             self.pending = None
         self.syncing = True
         for key, value in asdict(look.graphics).items():
-            if key != "custom_text":
+            if key in self.variables:
                 self.variables[key].set(value)
         for key in ("opacity", "min_boxes", "max_boxes", "tracking_speed", "links", "labels", "trails", "tint"):
             self.variables[key].set(getattr(look, key))

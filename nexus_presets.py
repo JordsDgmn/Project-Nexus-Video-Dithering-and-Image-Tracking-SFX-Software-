@@ -24,6 +24,7 @@ class NexusPreset:
     look: Look
     target: str = AUTO
     preview: str = "Auto"
+    loop: bool = True
 
     def validate(self):
         self.look.validate()
@@ -32,6 +33,8 @@ class NexusPreset:
             raise ValueError("The preset's tracking target does not match its look.")
         if not isinstance(self.preview, str) or self.preview not in PREVIEW_QUALITY:
             raise ValueError("The preset has an unknown preview quality.")
+        if type(self.loop) is not bool:
+            raise ValueError("The preset has an invalid preview loop setting.")
         return self
 
 
@@ -62,7 +65,7 @@ def load_settings(path):
         data = json.load(stream)
     look = decode_preset_look(data)
     return NexusPreset(look, data.get("target", default_target(look)),
-                       data.get("preview", "Auto")).validate()
+                       data.get("preview", "Auto"), data.get("loop", True)).validate()
 
 
 def save_settings(path, settings, *, replace=False):

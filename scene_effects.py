@@ -7,9 +7,13 @@ from math import hypot
 import cv2
 import numpy as np
 
+from ascii_art import render_ascii
+from collage_art import CollageMedia, format_text, render_collage
+from creative_settings import COLLAGE, CONTOURS
+from outline_art import render_outline
 from blob_detection import BlobTracker, Region
 from graphic_looks import paint_graphics
-from graphics_settings import GRAPHIC_MODES, Graphics
+from graphics_settings import ASCII, GRAPHIC_MODES, Graphics
 
 
 CCTV = "CCTV collage"
@@ -17,7 +21,7 @@ WEB = "Signal web"
 ARCHIVE = "Amber archive"
 THERMAL = "Thermal scan"
 POETIC = "Poetic traces"
-SCENE_MODES = (*GRAPHIC_MODES, CCTV, WEB, ARCHIVE, THERMAL, POETIC)
+SCENE_MODES = (*GRAPHIC_MODES, CONTOURS, CCTV, COLLAGE, WEB, ARCHIVE, THERMAL, POETIC)
 PHRASES = (
     "A trace of motion", "The light moves on", "Still in view",
     "Where the frame ends", "A moment held", "Between two signals",
@@ -244,15 +248,21 @@ def crop_windows(image, source, tracks, tone, font, unit, anchors):
         label(image, f"DETAIL / {identity:03d}", (x + 2, y - 5), tone, font, chip=True)
 
 
-def paint_scene(frame, tracks, look, index, fps, crop_ids=None):
+def paint_scene(frame, tracks, look, index, fps, crop_ids=None, media=None):
     if not look.opacity:
         return frame
     if look.mode in GRAPHIC_MODES:
-        return paint_graphics(frame, tracks, look, index)
+        ascii_image = render_ascii(frame, look, index, fps) if look.mode == ASCII else None
+        return paint_graphics(frame, tracks, look, index, fps, ascii_image)
+    if look.mode == CONTOURS:
+        image = render_outline(frame, look, index, fps)
+        alpha = look.opacity / 100
+        return image if alpha == 1 else cv2.addWeighted(image, alpha, frame, 1-alpha, 0)
     height, width = frame.shape[:2]
     unit = max(1, round(min(height, width) / 660))
     font = max(.3, min(height, width) / 1650)
-    mode = look.mode
+    custom = look.mode == COLLAGE
+    mode = CCTV if custom else look.mode
     tint = tuple(bytes.fromhex(look.tint[1:])[::-1])
     pale = tuple(int(v * .30 + 178) for v in tint)
     tick = index * look.animation_speed / 100
@@ -309,14 +319,24 @@ def paint_scene(frame, tracks, look, index, fps, crop_ids=None):
         elif mode == POETIC:
             text = PHRASES[(identity // 3) % len(PHRASES)] if identity % 3 == 0 else f"{identity:03d}"
         elif mode in (CCTV, ARCHIVE):
-            text = f"OBJECT {identity:03d}"
+            text = (format_text(look.collage_art.object_text, index, fps, len(tracks), identity)
+                    if custom else f"OBJECT {identity:03d}")
         else:
             text = f"{identity:03d}/{x:04d}.{y:04d}"
-        if look.labels and (mode != WEB or identity % 2 == 0):
+        if text and look.labels and (mode != WEB or identity % 2 == 0):
             label(image, text, (x1, y1 - 5), tint, font, chip=mode in (CCTV, ARCHIVE),
                   italic=mode == POETIC)
 
-    if mode == CCTV:
+    if custom:
+        if media is None:
+            temporary = CollageMedia()
+            try:
+                render_collage(image, frame, tracks, look, index, fps, temporary, tint)
+            finally:
+                temporary.close()
+        else:
+            render_collage(image, frame, tracks, look, index, fps, media, tint)
+    elif mode == CCTV:
         if look.crops:
             crop_windows(image, frame, tracks, tint, font, unit,
                          crop_ids if crop_ids is not None else [None, None])

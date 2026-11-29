@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from dither import BAYER
 from graphics_settings import ASCII, VECTORS
+from nexus_paths import animated_path, stroke
 
 
 FONTS = {"Plain": "segoeui.ttf", "Chip": "segoeuib.ttf", "Outline": "segoeui.ttf",
@@ -180,20 +181,28 @@ def ascii_frame(frame, config, tint):
     return backing
 
 
-def paint_graphics(frame, tracks, look, index):
+def paint_graphics(frame, tracks, look, index, fps=30, rendered_ascii=None):
     config = look.graphics
     tint = tuple(bytes.fromhex(look.tint[1:])[::-1])
     height, width = frame.shape[:2]
     weight = max(1, round(config.stroke * min(height, width)/600))
     if look.mode == ASCII:
-        image = ascii_frame(frame, config, tint)
+        image = rendered_ascii if rendered_ascii is not None else ascii_frame(frame, config, tint)
     else:
         image = frame.copy()
+    path_width = weight * config.vector_width / 100
+    animate = (config.path_motion != "Static" or config.branches or config.vector_width != 100
+               or config.vertices != 6 or config.path_bend != 27)
+    t = index / max(1, fps) * look.animation_speed / 100 * config.path_speed / 100 * 5
     if look.links:
         limit = hypot(height, width) * config.link_range/100
         phase = round(index * look.animation_speed / 100)
         for a, b in connect(tracks, config.link_density, limit):
-            draw_link(image, tracks[a].position, tracks[b].position, tint, config.line_style, weight, phase)
+            if animate:
+                animated_path(image, tracks[a].position, tracks[b].position, tint, path_width, config, t,
+                              tracks[a].id*7 + tracks[b].id)
+            else:
+                draw_link(image, tracks[a].position, tracks[b].position, tint, config.line_style, weight, phase)
 
     text = snippets(config.custom_text, config.text_split) if config.label_source == "Custom" else ()
     occupied = []
@@ -204,11 +213,14 @@ def paint_graphics(frame, tracks, look, index):
         if look.mode == VECTORS and len(track.trail) > 2 and config.vector_gain:
             delta = (track.trail[-1] - track.trail[-3]) * (config.vector_gain / 45)
             if np.linalg.norm(delta) > 1.5:
-                cv2.arrowedLine(image, center, integer(track.position + delta), tint,
-                                weight, cv2.LINE_AA, tipLength=.25)
+                if animate:
+                    animated_path(image, track.position, track.position + delta, tint, path_width,
+                                  config, t, track.id, arrow=True)
+                else:
+                    cv2.arrowedLine(image, center, integer(track.position + delta), tint,
+                                    weight, cv2.LINE_AA, tipLength=.25)
             if look.trails:
-                cv2.polylines(image, [np.rint(track.trail).astype(np.int32)], False, tint,
-                              weight, cv2.LINE_AA)
+                stroke(image, track.trail, tint, path_width)
         if config.marks in ("Boxes + text", "Boxes"):
             draw_shape(image, center, half, tint, config.shape, weight)
         if look.labels and config.marks in ("Boxes + text", "Text") and (track.id*37) % 100 < config.label_density:

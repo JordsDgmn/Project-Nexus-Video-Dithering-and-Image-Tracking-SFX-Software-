@@ -8,6 +8,7 @@ import re
 import cv2
 import numpy as np
 
+from creative_settings import COLLAGE, CONTOURS, AsciiArt, CollageArt, OutlineArt, read_collage
 from dither import BAYER
 from dots_effect import DOTS, DotsSettings
 from graphics_settings import ASCII, CLEAN, NETWORK, VECTORS, WORDS, Graphics
@@ -45,6 +46,9 @@ class Look:
     crops: bool = True
     dots: DotsSettings = field(default_factory=DotsSettings)
     graphics: Graphics = field(default_factory=Graphics)
+    ascii_art: AsciiArt = field(default_factory=AsciiArt)
+    outline_art: OutlineArt = field(default_factory=OutlineArt)
+    collage_art: CollageArt = field(default_factory=CollageArt)
 
     def validate(self):
         if self.mode not in MODES or self.quality not in QUALITY:
@@ -73,6 +77,10 @@ class Look:
         if not isinstance(self.graphics, Graphics):
             raise ValueError("Invalid tracking graphics settings.")
         self.graphics.validate()
+        for value, kind in ((self.ascii_art, AsciiArt), (self.outline_art, OutlineArt), (self.collage_art, CollageArt)):
+            if not isinstance(value, kind):
+                raise ValueError("Invalid creative look settings.")
+            value.validate()
         return self
 
 
@@ -87,7 +95,9 @@ SCENE_LOOKS = {
                 graphics=Graphics(marks="Text", label_style="Serif italic", label_source="Custom",
                                   label_density=75, label_size=110)),
     ASCII: Look(ASCII, 100, 8, "#9CF9CE", min_boxes=0, max_boxes=20, links=False, labels=False,
-                graphics=Graphics(marks="None")),
+                graphics=Graphics(marks="None"), ascii_art=AsciiArt(algorithm="Bayer 4×4")),
+    CONTOURS: Look(CONTOURS, 100, 8, "#A3F7E9", min_boxes=0, links=False, labels=False),
+    COLLAGE: Look(COLLAGE, 100, 9, "#B8CFED", max_boxes=27),
     CCTV: Look(CCTV, 100, 9, "#B8CFED", max_boxes=27),
     WEB: Look(WEB, 100, 20, "#66E8EF", max_boxes=49),
     ARCHIVE: Look(ARCHIVE, 100, 13, "#FFF3C9", max_boxes=35),
@@ -99,6 +109,15 @@ FULL_FRAME_LOOKS = {DOTS: DOTS_LOOK, **SCENE_LOOKS}
 PRESETS = {
     "Soft Dots · Reference": DOTS_LOOK,
     **SCENE_LOOKS,
+    "Pulsing network": Look(NETWORK, 86, 9, "#BEEFF4", min_boxes=4, max_boxes=27,
+                            graphics=Graphics(marks="None", line_style="Curved", path_motion="Pulse",
+                                              vector_width=54, vertices=10, link_density=3, link_range=45)),
+    "Branching vectors": Look(VECTORS, 94, 9, "#A6FCD1", min_boxes=4, max_boxes=25, links=False,
+                              graphics=Graphics(marks="None", vector_gain=175, vector_width=48,
+                                                path_motion="Sway", branches=3, vertices=10)),
+    "Signal sweeps": Look(NETWORK, 94, 9, "#FFDC9F", min_boxes=4, max_boxes=29,
+                          graphics=Graphics(marks="Corners", path_motion="Traveling dash", vertices=14,
+                                            vector_width=58, branches=1, link_density=2, link_range=40)),
     "Motion blobs": Look(CLEAN, 95, 6, "#E9FFF4", min_boxes=0, max_boxes=18, links=False,
                           graphics=Graphics(detector="Motion blobs", threshold=13, interval=3,
                                             min_size=2, marks="Boxes", box_scale=115)),
@@ -127,6 +146,13 @@ def decode_preset_look(data):
             if not isinstance(fields["graphics"], dict):
                 raise ValueError("Invalid tracking graphics settings.")
             fields["graphics"] = Graphics(**fields["graphics"])
+        for key, kind in (("ascii_art", AsciiArt), ("outline_art", OutlineArt)):
+            if key in fields:
+                if not isinstance(fields[key], dict):
+                    raise ValueError("Invalid creative look settings.")
+                fields[key] = kind(**fields[key])
+        if "collage_art" in fields:
+            fields["collage_art"] = read_collage(fields["collage_art"])
         if fields.get("mode") in SCENE_MODES and "max_boxes" not in fields:
             detail = fields.get("detail", Look().detail)
             if type(detail) is int and 2 <= detail <= 24:

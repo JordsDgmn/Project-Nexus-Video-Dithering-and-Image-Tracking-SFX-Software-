@@ -1,0 +1,428 @@
+"""Modeless controls and field help for Nexus's creative looks."""
+
+from dataclasses import asdict, replace
+from pathlib import Path
+import tkinter as tk
+from tkinter import colorchooser, filedialog, ttk
+
+from creative_settings import (
+    ALIGNMENTS, ASCII_ALGORITHMS, ASCII_PALETTES, ASCII_RANGES, ASCII_SAMPLES, CAPTION_RANGES,
+    COLLAGE, CONTOURS, DEPTH_CUES, GLYPHS, GLYPH_ORDER, MAX_TILES, OUTLINE_DETECTORS,
+    OUTLINE_RANGES, OUTLINE_STYLES, TILE_BLENDS, TILE_RANGES, TILE_SOURCES, TONES, VideoTile,
+)
+from graphics_settings import ASCII, ASCII_BACKDROPS, ASCII_COLORS
+
+
+MODES = (ASCII, CONTOURS, COLLAGE)
+TITLES = {ASCII: "ASCII studio", CONTOURS: "Outline settings", COLLAGE: "CCTV Studio"}
+ASCII_FIELDS = ("ascii_size", "ascii_ramp", "ascii_color", "ascii_backdrop", "ascii_dither")
+
+
+class CreativePanel(tk.Toplevel):
+    def __init__(self, app, look):
+        super().__init__(app)
+        self.app, self.mode = app, look.mode
+        self.title(f"Nexus · {TITLES[self.mode]}")
+        self.geometry("695x550")
+        self.minsize(625, 490)
+        app.update_idletasks()
+        right = app.winfo_rootx() + app.winfo_width()
+        x = max(0, min(right-350, app.winfo_screenwidth()-715))
+        y = max(0, min(app.winfo_rooty()+27, app.winfo_screenheight()-600))
+        self.geometry(f"+{x}+{y}")
+        self.transient(app)
+        self.protocol("WM_DELETE_WINDOW", self.finish)
+        self.vars = {}
+        self.pending = None
+        self.syncing = False
+        self.feedback = tk.StringVar(value="Updates the preview while it plays or pauses.")
+        self.help = tk.StringVar()
+        self.book = ttk.Notebook(self)
+        self.book.pack(fill="both", expand=True, padx=12, pady=(12, 5))
+        self.intros = {}
+        if self.mode == ASCII:
+            self.add_values(asdict(look.ascii_art))
+            self.add_values({key: getattr(look.graphics, key) for key in ASCII_FIELDS})
+            self.ascii_tabs()
+        elif self.mode == CONTOURS:
+            self.add_values(asdict(look.outline_art))
+            self.outline_tabs()
+        else:
+            self.collage = look.collage_art
+            self.tile_index = self.caption_index = 0
+            self.add_values({"object_text": self.collage.object_text, "frame": self.collage.frame})
+            self.add_values(asdict(VideoTile()), "tile_")
+            self.add_values(asdict(self.collage.captions[0]), "text_")
+            self.collage_tabs()
+            self.sync_collage()
+        self.book.bind("<<NotebookTabChanged>>", self.tab_help)
+        self.tab_help()
+        footer = ttk.Frame(self, padding=(13, 4))
+        footer.pack(fill="x")
+        ttk.Label(footer, textvariable=self.help, wraplength=555, justify="left").pack(fill="x", pady=(0, 5))
+        row = ttk.Frame(footer)
+        row.pack(fill="x")
+        ttk.Label(row, textvariable=self.feedback, wraplength=470).pack(side="left", fill="x", expand=True)
+        ttk.Button(row, text="Close", command=self.finish).pack(side="right")
+
+    def add_values(self, values, prefix=""):
+        for key, value in values.items():
+            kind = tk.BooleanVar if type(value) is bool else tk.IntVar if type(value) is int else tk.StringVar
+            variable = kind(self, value)
+            self.vars[prefix+key] = variable
+            variable.trace_add("write", self.schedule)
+
+    def page(self, name, intro):
+        tab = ttk.Frame(self.book, padding=(11, 8))
+        tab.columnconfigure(1, weight=1)
+        self.book.add(tab, text=name)
+        self.intros[str(tab)] = intro
+        return tab
+
+    def tab_help(self, _=None):
+        self.help.set(self.intros.get(self.book.select(), ""))
+
+    def bind_help(self, widgets, hint):
+        for widget in widgets:
+            for event in ("<FocusIn>", "<Enter>"):
+                widget.bind(event, lambda _, s=hint: self.help.set(s), add="+")
+
+    def field(self, tab, row, key, title, hint, *, limits=None, choices=None, color=False):
+        label = ttk.Label(tab, text=title, width=24)
+        label.grid(row=row, column=0, sticky="w", pady=3, padx=(0, 5))
+        variable = self.vars[key]
+        widgets = [label]
+        if limits:
+            low, high = limits
+            bar = tk.Scale(tab, from_=low, to=high, resolution=1, orient="horizontal",
+                           variable=variable, showvalue=False, highlightthickness=0,
+                           borderwidth=0, sliderlength=13, width=14)
+            bar.grid(row=row, column=1, sticky="ew", pady=1)
+            typed = ttk.Spinbox(tab, from_=low, to=high, textvariable=variable, width=6)
+            typed.grid(row=row, column=2, sticky="e", padx=(8, 0))
+            widgets.extend((bar, typed))
+        elif choices:
+            entry = ttk.Combobox(tab, state="readonly", textvariable=variable, values=choices)
+            entry.grid(row=row, column=1, columnspan=2, sticky="ew")
+            widgets.append(entry)
+        elif isinstance(variable, tk.BooleanVar):
+            check = ttk.Checkbutton(tab, variable=variable)
+            check.grid(row=row, column=1, sticky="w")
+            widgets.append(check)
+        else:
+            entry = ttk.Entry(tab, textvariable=variable)
+            entry.grid(row=row, column=1, columnspan=1 if color else 2, sticky="ew")
+            widgets.append(entry)
+            if color:
+                pick = ttk.Button(tab, text="Choose…", command=lambda: self.pick_color(key))
+                pick.grid(row=row, column=2, padx=(7, 0))
+                widgets.append(pick)
+        self.bind_help(widgets, hint)
+
+    def scales(self, tab, records, ranges, start=0, prefix=""):
+        for row, (key, title, hint) in enumerate(records, start):
+            self.field(tab, row, prefix+key, title, hint, limits=ranges[key])
+
+    def ascii_tabs(self):
+        page = self.page("Glyphs & dither", "Choose how each block of source pixels becomes a glyph.")
+        self.field(page, 0, "algorithm", "Dither algorithm",
+                   "Bayer gives repeating screens. Random uses fixed noise. Floyd–Steinberg and Atkinson spread error to neighboring cells.",
+                   choices=ASCII_ALGORITHMS)
+        self.field(page, 1, "sampling", "Sample by",
+                   "Luminance uses brightness. Edges emphasize transitions. Structure also draws glyphs along dominant edges.",
+                   choices=ASCII_SAMPLES)
+        self.field(page, 2, "ascii_size", "Glyph size", "Changes cell spacing and glyph size together.", limits=(5, 40))
+        self.field(page, 3, "glyphs", "Glyph set", "Choose a built-in alphabet or use the editable custom ramp.",
+                   choices=tuple(GLYPHS))
+        self.field(page, 4, "ascii_ramp", "Custom glyph ramp", "A space leaves a cell empty. Use 2–64 printable ASCII glyphs.")
+        self.field(page, 5, "order", "Glyph order", "Ink density measures painted pixels and sorts from sparse to solid.",
+                   choices=GLYPH_ORDER)
+        self.field(page, 6, "dither", "Dither strength %", "Controls how strongly the chosen algorithm changes cell values.",
+                   limits=ASCII_RANGES["dither"])
+        self.field(page, 7, "ascii_dither", "Legacy ordered dither", "Used only by the Legacy algorithm.")
+
+        page = self.page("Tone", "Limit where the glyphs appear and control how dense their ink becomes.")
+        self.field(page, 0, "tone", "Tonal region", "The mask is measured from original footage brightness.",
+                   choices=TONES)
+        self.scales(page, (
+            ("low", "Custom range start %", "Custom range only. Sets the darkest included source tone."),
+            ("high", "Custom range end %", "Custom range only. Sets the brightest included source tone."),
+            ("feather", "Tone feather %", "Softens the edges of the selected tone range."),
+            ("brightness", "Brightness", "Offsets the value used to choose glyphs."),
+            ("contrast", "Contrast", "Expands or compresses glyph choices around the middle."),
+            ("gamma", "Gamma %", "Above 100 gives more ink in darker cells."),
+            ("ink", "Ink opacity %", "Blends the glyphs into the backdrop."),
+        ), ASCII_RANGES, start=1)
+
+        page = self.page("Color", "Choose Gradient map to recolor each glyph using the original cell brightness.")
+        self.field(page, 0, "ascii_color", "Glyph color", "Source samples the clip. Accent uses the Nexus tint.",
+                   choices=ASCII_COLORS)
+        self.field(page, 1, "palette", "Gradient palette", "Pick a ready-made palette or choose Custom to edit the stops.",
+                   choices=(*ASCII_PALETTES, "Custom"))
+        for row, (key, title) in enumerate((("shadows", "Shadow color"), ("mids", "Midtone color"),
+                                            ("highlights", "Highlight color")), 2):
+            self.field(page, row, key, title, "A color stop used by the Custom gradient map.", color=True)
+        self.field(page, 5, "ascii_backdrop", "Backdrop", "Original keeps footage visible beneath the glyphs.",
+                   choices=ASCII_BACKDROPS)
+        self.field(page, 6, "backdrop_dim", "Dim footage %", "Darkens the Original backdrop to make the glyphs legible.",
+                   limits=ASCII_RANGES["backdrop_dim"])
+
+        page = self.page("Matrix motion", "Glyphs can cycle in falling columns while the source still controls their tone and color.")
+        self.scales(page, (
+            ("matrix", "Animated cells %", "Controls the percentage of glyph cells that participate. Zero freezes the glyphs."),
+            ("matrix_rate", "Glyph changes per sec", "Controls how often moving cells choose new symbols."),
+            ("matrix_trail", "Trail length %", "Longer trails keep more rows active in each falling column."),
+        ), ASCII_RANGES)
+
+    def outline_tabs(self):
+        page = self.page("Detection", "Start with the detector and raise the threshold if small textures clutter the frame.")
+        self.field(page, 0, "detector", "Detector",
+                   "Canny finds thin edges. Sobel finds gradients. Laplacian emphasizes detail. Silhouette outlines local contrast and color.",
+                   choices=OUTLINE_DETECTORS)
+        self.scales(page, (
+            ("threshold", "Edge threshold", "Raise this to reject lower-contrast edges."),
+            ("blur", "Pre-smoothing", "Reduces noise and small textures before detecting edges."),
+            ("length", "Minimum contour length", "Raises the minimum length of a contour relative to the frame."),
+            ("count", "Maximum contours", "Caps the number of strongest surviving contours."),
+            ("density", "Keep contours %", "Thins the remaining contours using a repeatable pattern."),
+        ), OUTLINE_RANGES, start=1)
+
+        page = self.page("Depth", "Select a band of estimated depth. Narrow the range before moving the near-to-far slider.")
+        self.field(page, 0, "cues", "Depth cues",
+                   "Focus and size favors large, sharp contours. Center subject favors the center. Ground perspective treats low contours as nearer.",
+                   choices=DEPTH_CUES)
+        self.scales(page, (
+            ("depth", "Near → far", "0 selects estimated foreground. 100 selects estimated background."),
+            ("depth_range", "Depth range %", "Controls how far around the selected depth to keep contours. 100 includes the full range."),
+        ), OUTLINE_RANGES)
+
+        page = self.page("Line style", "Choose how the filtered contours are drawn. Use speed zero to hold the animation.")
+        self.field(page, 0, "style", "Contour style", "Dither breaks contours with a screen. ASCII places changing glyphs along them.",
+                   choices=OUTLINE_STYLES)
+        self.scales(page, (
+            ("stroke", "Line width %", "Controls stroke width. Values below 100 give lighter, finer antialiased strokes."),
+            ("alpha", "Line opacity %", "Blends the drawn outline into the backdrop."),
+            ("amplitude", "Motion distance", "Changes displacement in Wavy, Erratic, and Echo."),
+            ("spacing", "Pattern spacing", "Sets spacing for dashes, dots and glyphs. It also affects Angular and Dither."),
+            ("speed", "Animation speed %", "Controls the animation rate independently of edge detection."),
+            ("background", "Dim footage %", "Darkens the underlying footage to show the lines more clearly."),
+        ), OUTLINE_RANGES, start=1)
+        self.field(page, 7, "glyphs", "Outline glyphs", "Characters to cycle through in the ASCII contour style.")
+
+    def collage_tabs(self):
+        page = self.page("Overlay videos", "Pick a tile to edit. Tiles stack back to front in list order.")
+        actions = ttk.Frame(page)
+        actions.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 5))
+        edit = ttk.Frame(actions)
+        arrange = ttk.Frame(actions)
+        edit.pack(fill="x")
+        arrange.pack(fill="x", pady=(4, 0))
+        self.tiles = ttk.Combobox(edit, state="readonly", width=13)
+        self.tiles.pack(side="left", padx=(0, 5))
+        self.tiles.bind("<<ComboboxSelected>>", self.choose_tile)
+        for parent, controls in (
+            (edit, (("Add", lambda: self.edit_tiles("add")), ("Duplicate", lambda: self.edit_tiles("duplicate")),
+                    ("Remove", lambda: self.edit_tiles("remove")))),
+            (arrange, (("Send back", lambda: self.edit_tiles("back")), ("Bring forward", lambda: self.edit_tiles("forward")),
+                       ("Place on preview", self.request_place))),
+        ):
+            for title, command in controls:
+                ttk.Button(parent, text=title, command=command).pack(side="left", padx=(0, 4))
+        self.field(page, 1, "tile_source", "Video source",
+                   "Tracked crop follows one region. Full source duplicates the clip. Video file uses another local clip.",
+                   choices=TILE_SOURCES)
+        source = ttk.Frame(page)
+        source.grid(row=2, column=0, columnspan=3, sticky="ew", pady=4)
+        ttk.Button(source, text="Choose tile video…", command=self.pick_video).pack(side="left")
+        self.filename = ttk.Label(source, width=36)
+        self.filename.pack(side="left", padx=8)
+        self.field(page, 3, "tile_blend", "Blend mode", "Controls how the tile mixes with the footage and lower tiles.",
+                   choices=TILE_BLENDS)
+        self.scales(page, (
+            ("x", "Horizontal position %", "Moves the tile center from left to right."),
+            ("y", "Vertical position %", "Moves the tile center from top to bottom."),
+            ("size", "Tile size %", "Tile width as a percentage of the frame’s short edge."),
+            ("aspect", "Stretch height %", "Changes tile height, independently of width."),
+            ("rotation", "Rotation °", "Rotates the tile around its center."),
+            ("opacity", "Tile opacity %", "Zero hides this tile. Intermediate values reveal the background."),
+        ), TILE_RANGES, start=4, prefix="tile_")
+
+        page = self.page("Tile details", "These controls apply to the tile selected under Overlay videos.")
+        self.scales(page, (
+            ("zoom", "Source zoom %", "Changes the crop inside the tile. Over 100 zooms in on full and imported clips."),
+            ("anchor", "Tracking anchor", "Tiles using the same anchor show the same tracked region."),
+        ), TILE_RANGES, prefix="tile_")
+        self.field(page, 2, "tile_title", "Tile label", "Use {id} for track ID. Leave blank to hide tile text.")
+        for row, (key, title, hint) in enumerate((
+            ("tile_gray", "Grayscale", "Desaturates the tile."),
+            ("tile_mirror", "Mirror horizontally", "Flips the tile left to right."),
+            ("tile_border", "Draw tile border", "Outlines the rotated tile."),
+            ("tile_leader", "Link tile to track", "Draws a line from the tracked region to the tile."),
+        ), 3):
+            self.field(page, row, key, title, hint)
+
+        page = self.page("Text & HUD", "Edit a corner caption or the default text on each tracking box.")
+        self.captions = ttk.Combobox(page, state="readonly",
+                                    values=("Top left", "Top right", "Bottom left", "Bottom right"))
+        self.captions.grid(row=0, column=1, columnspan=2, sticky="ew", pady=3)
+        ttk.Label(page, text="Caption slot").grid(row=0, column=0, sticky="w")
+        self.captions.bind("<<ComboboxSelected>>", self.choose_caption)
+        self.field(page, 1, "text_text", "Caption text", "Tokens {time}, {frame}, and {count} update with the clip.")
+        self.field(page, 2, "text_align", "Text alignment", "Positions the left, middle or right edge at the anchor.",
+                   choices=ALIGNMENTS)
+        self.scales(page, (
+            ("x", "Horizontal anchor %", "Moves this caption anchor across the frame."),
+            ("y", "Vertical anchor %", "Moves this caption anchor up or down."),
+            ("size", "Caption size %", "Adjusts this caption relative to the default text size."),
+            ("opacity", "Caption opacity %", "Fades this caption independently."),
+        ), CAPTION_RANGES, start=3, prefix="text_")
+        self.field(page, 7, "object_text", "Track label", "Use {id} to insert each track’s ID. Leave blank to hide these labels.")
+        self.field(page, 8, "frame", "Viewfinder frame", "Toggles the outside border around the footage.")
+
+    def pick_color(self, key):
+        try:
+            _, color = colorchooser.askcolor(self.vars[key].get(), parent=self)
+        except tk.TclError:
+            _, color = colorchooser.askcolor(parent=self)
+        if color:
+            self.vars[key].set(color)
+
+    def pick_video(self):
+        filename = filedialog.askopenfilename(parent=self, title="Choose overlay video",
+                                              filetypes=[("Video", "*.mp4 *.mov *.mkv *.avi *.webm *.m4v"),
+                                                         ("All files", "*.*")])
+        if filename:
+            self.vars["tile_path"].set(filename)
+            self.vars["tile_source"].set("Video file")
+            self.filename.configure(text=Path(filename).name)
+
+    def tile_label(self):
+        return f"Tile {self.tile_index+1}" if self.collage.tiles else "No tiles"
+
+    def sync_collage(self):
+        self.syncing = True
+        self.tiles.configure(values=tuple(f"Tile {i+1}" for i in range(len(self.collage.tiles))))
+        self.tile_index = min(self.tile_index, max(0, len(self.collage.tiles)-1))
+        self.tiles.set(self.tile_label())
+        tile = self.collage.tiles[self.tile_index] if self.collage.tiles else VideoTile()
+        for prefix, entry in (("tile_", tile), ("text_", self.collage.captions[self.caption_index])):
+            for key, value in asdict(entry).items():
+                self.vars[prefix+key].set(value)
+        self.vars["object_text"].set(self.collage.object_text)
+        self.vars["frame"].set(self.collage.frame)
+        self.filename.configure(text=Path(tile.path).name if tile.path else "Source footage")
+        self.captions.current(self.caption_index)
+        self.syncing = False
+
+    def choose_tile(self, _):
+        index = self.tiles.current()
+        if not self.flush():
+            self.tiles.set(self.tile_label())
+            return
+        if index >= 0:
+            self.tile_index = index
+            self.sync_collage()
+
+    def choose_caption(self, _):
+        index = self.captions.current()
+        if not self.flush():
+            self.captions.current(self.caption_index)
+            return
+        self.caption_index = index
+        self.sync_collage()
+
+    def edit_tiles(self, action):
+        if not self.flush():
+            return
+        tiles = list(self.collage.tiles)
+        at = self.tile_index
+        if action in ("add", "duplicate"):
+            if len(tiles) >= MAX_TILES:
+                self.feedback.set("Use up to eight tiles.")
+                return
+            tile = tiles[at] if tiles and action == "duplicate" else VideoTile(source="Full source", anchor=len(tiles)+1)
+            position = max(4, min(96, tile.x + (8 if tile.x < 84 else -12)))
+            tiles.append(replace(tile, x=position, y=max(4, tile.y-8)))
+            self.tile_index = len(tiles)-1
+        elif not tiles:
+            return
+        elif action == "remove":
+            tiles.pop(at)
+        else:
+            target = at + (1 if action == "forward" else -1)
+            if not 0 <= target < len(tiles):
+                return
+            tiles[at], tiles[target] = tiles[target], tiles[at]
+            self.tile_index = target
+        self.collage = replace(self.collage, tiles=tuple(tiles))
+        self.sync_collage()
+        self.flush()
+
+    def request_place(self):
+        if self.collage.tiles and self.app.clip is not None:
+            self.app.placing_tile = True
+            self.feedback.set("Click the video preview to place this tile.")
+        else:
+            self.feedback.set("Open a video and add a tile first.")
+
+    def place(self, x, y):
+        self.vars["tile_x"].set(x)
+        self.vars["tile_y"].set(y)
+        self.flush()
+
+    def schedule(self, *_):
+        if not self.syncing and self.pending is None:
+            self.pending = self.after(65, self.flush)
+
+    def cancel_pending(self):
+        if self.pending is not None:
+            self.after_cancel(self.pending)
+            self.pending = None
+
+    def synchronize(self, look):
+        self.cancel_pending()
+        self.syncing = True
+        if self.mode == COLLAGE:
+            self.collage = look.collage_art
+            self.sync_collage()
+        else:
+            values = asdict(look.ascii_art if self.mode == ASCII else look.outline_art)
+            for key, variable in self.vars.items():
+                variable.set(values[key] if key in values else getattr(look.graphics, key))
+        self.syncing = False
+
+    def flush(self):
+        self.cancel_pending()
+        try:
+            values = {key: variable.get() for key, variable in self.vars.items()}
+            if self.mode == COLLAGE:
+                tiles = list(self.collage.tiles)
+                if tiles:
+                    tiles[self.tile_index] = VideoTile(**{k[5:]: v for k, v in values.items() if k.startswith("tile_")})
+                captions = list(self.collage.captions)
+                captions[self.caption_index] = replace(captions[self.caption_index],
+                                                       **{k[5:]: v for k, v in values.items() if k.startswith("text_")})
+                value = replace(self.collage, tiles=tuple(tiles), captions=tuple(captions),
+                                frame=values["frame"], object_text=values["object_text"]).validate()
+                self.app.apply_creative(collage_art=value)
+                self.collage = value
+            elif self.mode == ASCII:
+                graphics = replace(self.app.graphics, **{k: values.pop(k) for k in ASCII_FIELDS}).validate()
+                self.app.apply_creative(graphics=graphics, ascii_art=type(self.app.ascii_art)(**values).validate())
+            else:
+                self.app.apply_creative(outline_art=type(self.app.outline_art)(**values).validate())
+        except (tk.TclError, ValueError) as error:
+            self.feedback.set(str(error))
+            return False
+        self.feedback.set("Preview updated. Save a preset to reuse these settings.")
+        return True
+
+    def finish(self):
+        if self.flush():
+            self.close()
+
+    def close(self):
+        self.cancel_pending()
+        self.app.placing_tile = False
+        self.app.creative_panel = None
+        self.destroy()
