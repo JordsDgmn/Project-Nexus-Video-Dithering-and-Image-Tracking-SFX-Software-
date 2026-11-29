@@ -17,7 +17,7 @@ import numpy as np
 from tkinterdnd2 import DND_FILES, TkinterDnD
 
 from creative_panel import MODES as CREATIVE_MODES, TITLES as CREATIVE_TITLES, CreativePanel
-from creative_settings import COLLAGE
+from creative_settings import COLLAGE, SOFT_ASCII
 from dots_effect import DOTS
 from dots_panel import DotsPanel
 from graphics_panel import GraphicsPanel
@@ -48,7 +48,7 @@ ACCENT = "#78edbe"
 class TrackingApp(TkinterDnD.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Project Nexus — Live Studio v4")
+        self.title("Project Nexus — Live Studio v5")
         self.geometry("1100x780")
         self.minsize(920, 650)
         self.configure(bg=BG)
@@ -62,7 +62,7 @@ class TrackingApp(TkinterDnD.Tk):
         self.health = SessionHealth()
         self.worker = PreviewWorker(self.health.log)
         self.retired_worker = None
-        self.health.log("Session", "Nexus Live Studio v4 started.")
+        self.health.log("Session", "Nexus Live Studio v5 started.")
         self.canvas_picture = None
         self.loading_path = None
         self.buffer_text = None
@@ -84,7 +84,8 @@ class TrackingApp(TkinterDnD.Tk):
         self.events = Queue()
         defaults = FULL_FRAME_LOOKS[CLEAN]
         self.dots, self.graphics = defaults.dots, defaults.graphics
-        self.ascii_art, self.outline_art, self.collage_art = defaults.ascii_art, defaults.outline_art, defaults.collage_art
+        self.ascii_art, self.soft_ascii = defaults.ascii_art, defaults.soft_ascii
+        self.outline_art, self.collage_art = defaults.outline_art, defaults.collage_art
         self.mode = tk.StringVar(value=defaults.mode)
         self.target = tk.StringVar(value=AUTO)
         self.quality = tk.StringVar(value=defaults.quality)
@@ -337,6 +338,22 @@ class TrackingApp(TkinterDnD.Tk):
             self.dots = settings
             self.schedule_refresh()
 
+    def copy_dots_to_ascii(self):
+        if self.busy or self.active_mode != DOTS:
+            return
+        try:
+            original = self.current_look()
+        except ValueError as error:
+            self.status.set(str(error))
+            return
+        defaults = FULL_FRAME_LOOKS[SOFT_ASCII]
+        graphics = with_settings(original.graphics, marks="None", ascii_color="Source color")
+        look = with_settings(original, mode=SOFT_ASCII, graphics=graphics, ascii_art=defaults.ascii_art,
+                             soft_ascii=defaults.soft_ascii, links=False, labels=False)
+        self.set_look(look, target=AUTO)
+        self.preset_label.set("")
+        self.open_creative()
+
     def toggle_settings(self):
         self.advanced_visible = not self.advanced_visible
         if self.advanced_visible:
@@ -395,7 +412,7 @@ class TrackingApp(TkinterDnD.Tk):
                 animation_speed=self.animation_speed.get(), min_boxes=self.min_boxes.get(),
                 max_boxes=self.max_boxes.get(), links=self.links.get(), labels=self.labels.get(),
                 trails=self.trails.get(), crops=self.crops.get(), dots=self.dots,
-                graphics=self.graphics, ascii_art=self.ascii_art,
+                graphics=self.graphics, ascii_art=self.ascii_art, soft_ascii=self.soft_ascii,
                 outline_art=self.outline_art, collage_art=self.collage_art,
             ).validate()
         except tk.TclError as error:
@@ -463,7 +480,8 @@ class TrackingApp(TkinterDnD.Tk):
                 getattr(self, field).set(getattr(look, field))
             self.tint, self.artwork = look.tint, look.artwork
             self.dots, self.graphics = look.dots, look.graphics
-            self.ascii_art, self.outline_art, self.collage_art = look.ascii_art, look.outline_art, look.collage_art
+            self.ascii_art, self.soft_ascii = look.ascii_art, look.soft_ascii
+            self.outline_art, self.collage_art = look.outline_art, look.collage_art
             if self.creative_panel is not None and self.creative_panel.mode == look.mode:
                 self.creative_panel.synchronize(look)
             if self.graphics_panel is not None and look.mode in (*GRAPHIC_MODES, COLLAGE):
@@ -851,7 +869,8 @@ class TrackingApp(TkinterDnD.Tk):
         self.stop_preview()
         planar = settings.target == SURFACE
         has_data = writes_tracking_data(look)
-        suffix = "dots" if look.mode == DOTS else "tracked" if has_data else "ascii"
+        suffix = ("dots" if look.mode == DOTS else "tracked" if has_data else
+                  "soft-ascii" if look.mode == SOFT_ASCII else "ascii")
         stem = f"{self.source.stem}-{suffix}"
         candidate = self.source.with_name(f"{stem}.mp4")
         index = 2

@@ -7,15 +7,19 @@ from tkinter import colorchooser, filedialog, ttk
 
 from creative_settings import (
     ALIGNMENTS, ASCII_ALGORITHMS, ASCII_PALETTES, ASCII_RANGES, ASCII_SAMPLES, CAPTION_RANGES,
-    COLLAGE, CONTOURS, DEPTH_CUES, GLYPHS, GLYPH_ORDER, MAX_TILES, OUTLINE_DETECTORS,
+    COLLAGE, CONTOURS, SOFT_ASCII, SOFT_ASCII_RANGES, DEPTH_CUES, GLYPHS, GLYPH_MODES, GLYPH_ORDER,
+    MAX_TILES, OUTLINE_DETECTORS,
     OUTLINE_RANGES, OUTLINE_STYLES, TILE_BLENDS, TILE_RANGES, TILE_SOURCES, TONES, VideoTile,
 )
+from dots_effect import BACKDROPS, BLENDS, BLURS, DOT_RANGES, FILTERS, GRADES, GRADIENTS, DotsSettings
 from graphics_settings import ASCII, ASCII_BACKDROPS, ASCII_COLORS
 
 
-MODES = (ASCII, CONTOURS, COLLAGE)
-TITLES = {ASCII: "ASCII studio", CONTOURS: "Outline settings", COLLAGE: "CCTV Studio"}
+MODES = (ASCII, SOFT_ASCII, CONTOURS, COLLAGE)
+TITLES = {ASCII: "ASCII studio", SOFT_ASCII: "Soft ASCII settings", CONTOURS: "Outline settings", COLLAGE: "CCTV Studio"}
 ASCII_FIELDS = ("ascii_size", "ascii_ramp", "ascii_color", "ascii_backdrop", "ascii_dither")
+SOFT_GRAPHICS = ("ascii_ramp", "ascii_color")
+SOFT_BACKDROPS = tuple("Glyphs only" if mode == "Dots only" else mode for mode in BACKDROPS)
 
 
 class CreativePanel(tk.Toplevel):
@@ -44,6 +48,9 @@ class CreativePanel(tk.Toplevel):
             self.add_values(asdict(look.ascii_art))
             self.add_values({key: getattr(look.graphics, key) for key in ASCII_FIELDS})
             self.ascii_tabs()
+        elif self.mode == SOFT_ASCII:
+            self.add_values(self.soft_values(look))
+            self.soft_tabs()
         elif self.mode == CONTOURS:
             self.add_values(asdict(look.outline_art))
             self.outline_tabs()
@@ -173,6 +180,114 @@ class CreativePanel(tk.Toplevel):
             ("matrix_rate", "Glyph changes per sec", "Controls how often moving cells choose new symbols."),
             ("matrix_trail", "Trail length %", "Longer trails keep more rows active in each falling column."),
         ), ASCII_RANGES)
+
+    @staticmethod
+    def soft_values(look):
+        dots = asdict(look.dots)
+        if dots["backdrop"] == "Dots only":
+            dots["backdrop"] = "Glyphs only"
+        return (asdict(look.soft_ascii) | asdict(look.ascii_art)
+                | {key: getattr(look.graphics, key) for key in SOFT_GRAPHICS}
+                | {f"d_{key}": value for key, value in dots.items()})
+
+    def soft_tabs(self):
+        page = self.page("Grid", "The reference grid matches Soft Dots. Spacing and glyph shape can be tuned separately.")
+        self.scales(page, (
+            ("size", "Reference grid size", "Larger values space the samples farther apart. The reference size comes from Soft Dots."),
+            ("coverage", "Coverage %", "Selects a repeatable fraction of locations. It stays steady as the footage moves."),
+        ), DOT_RANGES, prefix="d_")
+        self.scales(page, (
+            ("pitch_x", "Horizontal spacing %", "Sets column spacing relative to the reference grid."),
+            ("pitch_y", "Vertical spacing %", "Sets row spacing relative to the reference grid."),
+            ("fill", "Glyph size %", "Scales the glyph inside the cell without moving any sample locations."),
+            ("stretch_x", "Glyph width %", "Stretches the glyph horizontally. Marks fit within their cells."),
+            ("stretch_y", "Glyph height %", "Stretches the glyph vertically. Marks fit within their cells."),
+        ), SOFT_ASCII_RANGES, start=2)
+        self.field(page, 7, "d_show_grid", "Show faint grid", "Adds a faint fixed glyph to otherwise empty locations.")
+
+        page = self.page("Glyphs", "Choose one mark for every cell, or let brightness select a character from a ramp.")
+        self.field(page, 0, "glyph_mode", "Glyph choice", "Fixed glyph uses one character. Tone ramp uses denser marks as weight rises.",
+                   choices=GLYPH_MODES)
+        self.field(page, 1, "glyph", "Fixed / grid glyph", "Enter one visible ASCII character, such as +, x, or /.")
+        self.field(page, 2, "glyphs", "Ramp alphabet", "Used by Tone ramp. Choose Custom to type your own alphabet.",
+                   choices=tuple(GLYPHS))
+        self.field(page, 3, "ascii_ramp", "Custom ramp", "Use 2–64 printable ASCII glyphs. A space leaves a cell empty.")
+        self.field(page, 4, "order", "Glyph order", "Ink density sorts by actual ink coverage.",
+                   choices=GLYPH_ORDER)
+        self.field(page, 5, "algorithm", "Dither algorithm", "Used in Tone ramp. Changes character assignment while the luma gate stays intact.",
+                   choices=ASCII_ALGORITHMS[1:])
+        self.field(page, 6, "dither", "Dither strength %", "Sets the influence of the dither algorithm on glyph choice.",
+                   limits=ASCII_RANGES["dither"])
+
+        page = self.page("Tone", "The gate uses Soft Dots brightness and contrast before assigning glyphs.")
+        self.scales(page, (
+            ("hide_shadows", "Hide shadows %", "Glyphs begin appearing above this adjusted brightness."),
+            ("brightness", "Brightness", "Offsets the brightness used by the gate and the glyph ramp."),
+            ("contrast", "Contrast", "Expands or compresses the values around the middle."),
+            ("dot_opacity", "Glyph opacity %", "Controls blending of visible glyphs into the backdrop."),
+        ), DOT_RANGES, prefix="d_")
+        self.scales(page, (
+            ("full_tone", "Full strength at %", "At or above this adjusted brightness, glyphs reach maximum size and strength."),
+            ("size_curve", "Size response %", "Higher values shrink glyphs in the softer part of the threshold. Zero gives eligible cells full size."),
+            ("ink_curve", "Opacity response %", "Higher values fade glyphs faster as they approach the shadow threshold."),
+        ), SOFT_ASCII_RANGES, start=4)
+        self.field(page, 7, "d_invert_mapping", "Invert brightness", "Maps darker tones to stronger glyphs.")
+
+        page = self.page("Tone bands", "Filter by original source brightness separately from the Soft Dots threshold.")
+        self.field(page, 0, "tone", "Tonal region", "Choose a source region or set a custom floor and ceiling.",
+                   choices=TONES)
+        self.scales(page, (
+            ("low", "Custom floor %", "Sets the darkest source tone allowed in Custom range."),
+            ("high", "Custom ceiling %", "Sets the brightest source tone allowed in Custom range."),
+            ("feather", "Region feather %", "Blends the band edges. Affects glyph opacity."),
+        ), ASCII_RANGES, start=1)
+
+        page = self.page("Backdrop", "Use the same softened footage as Soft Dots, the sharp source, a color, or glyphs over black.")
+        self.field(page, 0, "d_backdrop", "Backdrop", "The backdrop sits underneath all glyphs.", choices=SOFT_BACKDROPS)
+        self.field(page, 1, "d_backdrop_color", "Solid color", "Used by the Solid color backdrop.", color=True)
+        self.scales(page, (
+            ("softness", "Backdrop softness (px)", "Blurs the footage before drawing the glyphs."),
+            ("backdrop_opacity", "Backdrop opacity %", "Darkens the underlying footage without changing the glyph gate."),
+        ), DOT_RANGES, start=2, prefix="d_")
+        self.field(page, 4, "d_blur", "Final blur", "Optional blur applied to the completed picture, including glyphs.",
+                   choices=BLURS)
+        self.scales(page, (
+            ("blur_amount", "Final blur amount", "Sets the strength of the optional finishing blur."),
+            ("blur_angle", "Motion blur angle °", "Sets direction when Final blur is Motion."),
+        ), DOT_RANGES, start=5, prefix="d_")
+
+        page = self.page("Glyph color", "Sample the original colors or map each glyph through a separate palette.")
+        self.field(page, 0, "ascii_color", "Ink color", "Source samples the original clip. Accent uses the Nexus tint.",
+                   choices=ASCII_COLORS)
+        self.field(page, 1, "d_dot_blend", "Glyph blend", "Controls how each glyph mixes with its backdrop.",
+                   choices=BLENDS)
+        self.field(page, 2, "lift", "Source color lift %", "Lightens the source ink where the adjusted tone is strongest.",
+                   limits=SOFT_ASCII_RANGES["lift"])
+        self.field(page, 3, "palette", "Gradient palette", "Choose Gradient map above to use this palette.",
+                   choices=(*ASCII_PALETTES, "Custom"))
+        for row, (key, title) in enumerate((("shadows", "Shadow color"), ("mids", "Midtone color"),
+                                            ("highlights", "Highlight color")), 4):
+            self.field(page, row, key, title, "A stop in the Custom glyph gradient.", color=True)
+
+        page = self.page("Finish color", "These Soft Dots controls grade the whole picture after compositing the glyphs.")
+        self.field(page, 0, "d_grade", "Color preset", "Applies a finished color treatment.", choices=GRADES)
+        self.field(page, 1, "d_photo_filter", "Photo filter", "Adds a warming, cooling, or colored filter.",
+                   choices=tuple(FILTERS))
+        self.field(page, 2, "d_filter_strength", "Photo filter strength %", "Sets the strength of the selected photo filter.",
+                   limits=DOT_RANGES["filter_strength"])
+        self.field(page, 3, "d_tint", "Finishing tint", "Tints the completed artwork.", color=True)
+        self.field(page, 4, "d_tint_blend", "Tint blend", "Controls the way the full-frame tint is combined.",
+                   choices=BLENDS)
+        self.scales(page, (
+            ("tint_opacity", "Tint opacity %", "Sets how much finishing tint is applied."),
+            ("saturation", "Saturation %", "Changes color strength across the finished composite."),
+            ("vibrance", "Vibrance", "Boosts or lowers weaker colors more than strong colors."),
+            ("hue", "Hue", "Rotates the finished colors."),
+            ("grayscale", "Grayscale %", "Blends the completed artwork toward gray."),
+        ), DOT_RANGES, start=5, prefix="d_")
+        self.field(page, 10, "d_gradient", "Finish gradient", "Maps the whole composite through a Soft Dots gradient.",
+                   choices=tuple(GRADIENTS))
+        self.field(page, 11, "d_invert_image", "Invert final image", "Inverts the colors after finishing.")
 
     def outline_tabs(self):
         page = self.page("Detection", "Start with the detector and raise the threshold if small textures clutter the frame.")
@@ -386,7 +501,8 @@ class CreativePanel(tk.Toplevel):
             self.collage = look.collage_art
             self.sync_collage()
         else:
-            values = asdict(look.ascii_art if self.mode == ASCII else look.outline_art)
+            values = (self.soft_values(look) if self.mode == SOFT_ASCII else
+                      asdict(look.ascii_art if self.mode == ASCII else look.outline_art))
             for key, variable in self.vars.items():
                 variable.set(values[key] if key in values else getattr(look.graphics, key))
         self.syncing = False
@@ -406,6 +522,14 @@ class CreativePanel(tk.Toplevel):
                                 frame=values["frame"], object_text=values["object_text"]).validate()
                 self.app.apply_creative(collage_art=value)
                 self.collage = value
+            elif self.mode == SOFT_ASCII:
+                dots = {key[2:]: values.pop(key) for key in tuple(values) if key.startswith("d_")}
+                if dots["backdrop"] == "Glyphs only":
+                    dots["backdrop"] = "Dots only"
+                soft = type(self.app.soft_ascii)(**{key: values.pop(key) for key in asdict(self.app.soft_ascii)})
+                graphics = replace(self.app.graphics, **{key: values.pop(key) for key in SOFT_GRAPHICS})
+                self.app.apply_creative(dots=DotsSettings(**dots), soft_ascii=soft, graphics=graphics,
+                                        ascii_art=type(self.app.ascii_art)(**values))
             elif self.mode == ASCII:
                 graphics = replace(self.app.graphics, **{k: values.pop(k) for k in ASCII_FIELDS}).validate()
                 self.app.apply_creative(graphics=graphics, ascii_art=type(self.app.ascii_art)(**values).validate())

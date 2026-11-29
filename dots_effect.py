@@ -27,6 +27,13 @@ GRADIENTS = {
     "Blue ice": ("#0C1839", "#4C9BC3", "#EBF8FF"),
 }
 BLURS = ("Off", "Gaussian", "Box", "Motion")
+DOT_RANGES = {
+    "size": (3, 80), "softness": (0, 60), "backdrop_opacity": (0, 100),
+    "dot_opacity": (0, 100), "coverage": (0, 100), "hide_shadows": (0, 100),
+    "brightness": (-100, 100), "contrast": (-100, 100), "blur_amount": (0, 60),
+    "blur_angle": (-180, 180), "filter_strength": (0, 100), "tint_opacity": (0, 100),
+    "saturation": (0, 200), "vibrance": (-100, 100), "hue": (-180, 180), "grayscale": (0, 100),
+}
 
 
 @dataclass(frozen=True)
@@ -70,15 +77,7 @@ class DotsSettings:
             value = getattr(self, field)
             if not isinstance(value, str) or value not in options:
                 raise ValueError(f"Unknown {field.replace('_', ' ')}: {value}")
-        ranges = {
-            "size": (3, 80), "softness": (0, 60), "backdrop_opacity": (0, 100),
-            "dot_opacity": (0, 100), "coverage": (0, 100), "hide_shadows": (0, 100),
-            "brightness": (-100, 100), "contrast": (-100, 100), "blur_amount": (0, 60),
-            "blur_angle": (-180, 180), "filter_strength": (0, 100), "tint_opacity": (0, 100),
-            "saturation": (0, 200), "vibrance": (-100, 100), "hue": (-180, 180),
-            "grayscale": (0, 100),
-        }
-        for field, (low, high) in ranges.items():
+        for field, (low, high) in DOT_RANGES.items():
             value = getattr(self, field)
             if type(value) is not int or not low <= value <= high:
                 raise ValueError(f"{field.replace('_', ' ').capitalize()} must be {low} to {high}.")
@@ -142,31 +141,53 @@ def blur_image(frame, sigma, *, edge=cv2.BORDER_REFLECT_101):
     return cv2.GaussianBlur(frame, (0, 0), sigma, borderType=edge)
 
 
-class DotGrid:
-    def __init__(self, width, height, settings):
-        # Reference frame: 2560 × 1440, with a 13.2 × 22 pixel lattice at size 11.
+class ScreenGrid:
+    def __init__(self, width, height, settings, spacing=(100, 100), max_cells=None):
+        # Reference lattice at 1440 pixels tall: size 11 makes a 13.2 × 22 pitch.
         self.scale = height / 1440
-        pitch_x = max(2., settings.size * 1.2 * self.scale)
-        pitch_y = max(2., settings.size * 2.0 * self.scale)
-        self.radius = min(pitch_y, pitch_x) * .44
-        x, y = np.arange(width, dtype=np.float32) + .5, np.arange(height, dtype=np.float32) + .5
-        col, row = (x / pitch_x).astype(np.int32), (y / pitch_y).astype(np.int32)
-        center_x, center_y = (col + .5) * pitch_x, (row + .5) * pitch_y
-        self.cols, self.rows = int(col[-1]) + 1, int(row[-1]) + 1
-        self.sample_x = np.minimum(width - 1, (np.arange(self.cols) + .5) * pitch_x).astype(np.float32)
-        self.sample_y = np.minimum(height - 1, (np.arange(self.rows) + .5) * pitch_y).astype(np.float32)
-        self.map_x, self.map_y = np.meshgrid(self.sample_x - .5, self.sample_y - .5)
-        dist_x, dist_y = (x - center_x).astype(np.float32), (y - center_y).astype(np.float32)
-        nearest = dist_y[:, None] ** 2 + dist_x[None, :] ** 2
-        yy, xx = np.nonzero(nearest <= (self.radius + .75) ** 2)
-        self.pixels = (yy * width + xx).astype(np.int32)
-        self.cell = (row[yy] * self.cols + col[xx]).astype(np.int32)
-        self.distance = np.sqrt(nearest[yy, xx])
+        self.base_pitch = max(2., settings.size*1.2*self.scale), max(2., settings.size*2*self.scale)
+        px, py = (max(2., p*s/100) for p, s in zip(self.base_pitch, spacing))
+        if max_cells is not None:
+            factor = max(1., np.sqrt((width/px) * (height/py) / max_cells))
+            px, py = px*factor, py*factor
+        self.pitch_x, self.pitch_y = px, py
+        self.x = np.arange(width, dtype=np.float32) + .5
+        self.y = np.arange(height, dtype=np.float32) + .5
+        self.col, self.row = (self.x / px).astype(np.int32), (self.y / py).astype(np.int32)
+        self.cols, self.rows = int(self.col[-1])+1, int(self.row[-1])+1
+        self.sample_x = np.minimum(width-1, (np.arange(self.cols)+.5)*px).astype(np.float32)
+        self.sample_y = np.minimum(height-1, (np.arange(self.rows)+.5)*py).astype(np.float32)
+        self.map_x, self.map_y = np.meshgrid(self.sample_x-.5, self.sample_y-.5)
         ids = np.arange(self.cols * self.rows, dtype=np.uint32)
         hashed = (ids ^ (ids >> 16)) * np.uint32(0x7FEB352D)
         hashed = (hashed ^ (hashed >> 15)) * np.uint32(0x846CA68B)
         hashed ^= hashed >> 16
         self.visible = (hashed % 100) < settings.coverage
+
+    def sample(self, source):
+        return cv2.remap(source, self.map_x, self.map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+
+class DotGrid(ScreenGrid):
+    def __init__(self, width, height, settings):
+        super().__init__(width, height, settings)
+        self.radius = min(self.pitch_y, self.pitch_x) * .44
+        center_x = (self.col + .5) * self.pitch_x
+        center_y = (self.row + .5) * self.pitch_y
+        dist_x, dist_y = (self.x-center_x).astype(np.float32), (self.y-center_y).astype(np.float32)
+        nearest = dist_y[:, None] ** 2 + dist_x[None, :] ** 2
+        yy, xx = np.nonzero(nearest <= (self.radius + .75) ** 2)
+        self.pixels = (yy * width + xx).astype(np.int32)
+        self.cell = (self.row[yy] * self.cols + self.col[xx]).astype(np.int32)
+        self.distance = np.sqrt(nearest[yy, xx])
+
+
+def screen_weights(luma, settings, full_tone=100):
+    tone = np.clip((luma-.5)*(1+settings.contrast/100) + .5 + settings.brightness/100, 0, 1)
+    if settings.invert_mapping:
+        tone = 1 - tone
+    start, end = settings.hide_shadows/100, full_tone/100
+    return np.clip((tone-start) / max(.001, end-start), 0, 1)
 
 
 class DotsRenderer:
@@ -189,14 +210,9 @@ class DotsRenderer:
         grid, s = self.grid, self.s
         result = self.backdrop(source, grid.scale)
         if s.dot_opacity and (s.coverage or s.show_grid):
-            samples = cv2.remap(source, grid.map_x, grid.map_y, cv2.INTER_LINEAR,
-                                borderMode=cv2.BORDER_REPLICATE)
+            samples = grid.sample(source)
             luma = cv2.cvtColor(samples, cv2.COLOR_BGR2GRAY).ravel().astype(np.float32) / 255
-            tone = np.clip((luma - .5) * (1 + s.contrast / 100) + .5 + s.brightness / 100, 0, 1)
-            if s.invert_mapping:
-                tone = 1 - tone
-            threshold = s.hide_shadows / 100
-            weight = np.clip((tone - threshold) / max(.001, 1 - threshold), 0, 1)
+            weight = screen_weights(luma, s)
             weight *= grid.visible
             radius = grid.radius * weight ** .76
             alpha = np.clip(radius[grid.cell] + .55 - grid.distance, 0, 1)

@@ -9,7 +9,8 @@ import numpy as np
 
 from ascii_art import render_ascii
 from collage_art import CollageMedia, format_text, render_collage
-from creative_settings import COLLAGE, CONTOURS
+from creative_settings import COLLAGE, CONTOURS, SOFT_ASCII
+from soft_ascii import SoftAsciiRenderer
 from outline_art import render_outline
 from blob_detection import BlobTracker, Region
 from graphic_looks import paint_graphics
@@ -248,11 +249,14 @@ def crop_windows(image, source, tracks, tone, font, unit, anchors):
         label(image, f"DETAIL / {identity:03d}", (x + 2, y - 5), tone, font, chip=True)
 
 
-def paint_scene(frame, tracks, look, index, fps, crop_ids=None, media=None):
+def paint_scene(frame, tracks, look, index, fps, crop_ids=None, media=None, soft=None):
     if not look.opacity:
         return frame
     if look.mode in GRAPHIC_MODES:
-        ascii_image = render_ascii(frame, look, index, fps) if look.mode == ASCII else None
+        if look.mode == SOFT_ASCII:
+            ascii_image = (soft if soft is not None else SoftAsciiRenderer(look)).frame(frame)
+        else:
+            ascii_image = render_ascii(frame, look, index, fps) if look.mode == ASCII else None
         return paint_graphics(frame, tracks, look, index, fps, ascii_image)
     if look.mode == CONTOURS:
         image = render_outline(frame, look, index, fps)

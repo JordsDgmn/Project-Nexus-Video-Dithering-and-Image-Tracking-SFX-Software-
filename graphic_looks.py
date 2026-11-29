@@ -186,8 +186,10 @@ def paint_graphics(frame, tracks, look, index, fps=30, rendered_ascii=None):
     tint = tuple(bytes.fromhex(look.tint[1:])[::-1])
     height, width = frame.shape[:2]
     weight = max(1, round(config.stroke * min(height, width)/600))
-    if look.mode == ASCII:
-        image = rendered_ascii if rendered_ascii is not None else ascii_frame(frame, config, tint)
+    if rendered_ascii is not None:
+        image = rendered_ascii
+    elif look.mode == ASCII:
+        image = ascii_frame(frame, config, tint)
     else:
         image = frame.copy()
     path_width = weight * config.vector_width / 100

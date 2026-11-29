@@ -40,6 +40,7 @@ class DotsPanel(tk.Toplevel):
         buttons = ttk.Frame(self, padding=(10, 6))
         buttons.pack(fill="x", padx=15, pady=(0, 12))
         ttk.Button(buttons, text="Reset to reference", command=self.reset).pack(side="left")
+        ttk.Button(buttons, text="Use ASCII glyphs", command=self.to_ascii).pack(side="left", padx=7)
         ttk.Button(buttons, text="Close", command=self.finish).pack(side="right")
         ttk.Button(buttons, text="Apply to preview", command=self.apply).pack(side="right", padx=8)
 
@@ -150,6 +151,10 @@ class DotsPanel(tk.Toplevel):
             return False
         self.message.set("Preview updated. Save a preset to reuse these settings.")
         return True
+
+    def to_ascii(self):
+        if self.apply():
+            self.app.copy_dots_to_ascii()
 
     def finish(self):
         if self.apply():

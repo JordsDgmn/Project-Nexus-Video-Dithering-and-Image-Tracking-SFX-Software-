@@ -12,7 +12,8 @@ import cv2
 import numpy as np
 
 from collage_art import CollageMedia
-from creative_settings import COLLAGE
+from creative_settings import COLLAGE, SOFT_ASCII
+from soft_ascii import SoftAsciiRenderer
 from dots_effect import DOTS, DotsRenderer
 from graphics_settings import needs_scene_tracks
 from preview_proxy import PreviewMedia, ProxyCancelled, ensure_proxy, open_decoder
@@ -153,6 +154,7 @@ class Stream:
         self.original = self.raw = self.region = None
         self.tracks = ()
         self.track_size = None
+        self.soft_ascii = None
 
     def mapped_selection(self):
         selection = self.spec.selection
@@ -206,6 +208,11 @@ class Stream:
     def paint(self):
         frame = self.raw
         if self.auto:
+            if self.spec.look.mode == SOFT_ASCII:
+                if self.soft_ascii is None or self.soft_ascii.look != self.spec.look:
+                    self.soft_ascii = SoftAsciiRenderer(self.spec.look)
+            else:
+                self.soft_ascii = None
             tracks = self.tracks if self.track else ()
             if tracks and self.track_size != (frame.shape[1], frame.shape[0]):
                 w, h = self.track_size
@@ -213,7 +220,7 @@ class Stream:
                 tracks = [transform_track(track, factor) for track in tracks]
             return paint_scene(frame, tracks, self.spec.look, self.index, self.fps,
                                self.tracker.crop_ids if self.track and self.tracker is not None else None,
-                               self.media)
+                               self.media, self.soft_ascii)
         if self.dots is not None:
             return self.dots.frame(frame)
         if self.manual:

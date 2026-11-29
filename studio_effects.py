@@ -1,6 +1,6 @@
 """Configurable looks and planar tracking for Nexus."""
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import json
 from pathlib import Path
 import re
@@ -8,7 +8,7 @@ import re
 import cv2
 import numpy as np
 
-from creative_settings import COLLAGE, CONTOURS, AsciiArt, CollageArt, OutlineArt, read_collage
+from creative_settings import COLLAGE, CONTOURS, SOFT_ASCII, AsciiArt, CollageArt, OutlineArt, SoftAscii, read_collage
 from dither import BAYER
 from dots_effect import DOTS, DotsSettings
 from graphics_settings import ASCII, CLEAN, NETWORK, VECTORS, WORDS, Graphics
@@ -47,6 +47,7 @@ class Look:
     dots: DotsSettings = field(default_factory=DotsSettings)
     graphics: Graphics = field(default_factory=Graphics)
     ascii_art: AsciiArt = field(default_factory=AsciiArt)
+    soft_ascii: SoftAscii = field(default_factory=SoftAscii)
     outline_art: OutlineArt = field(default_factory=OutlineArt)
     collage_art: CollageArt = field(default_factory=CollageArt)
 
@@ -77,10 +78,13 @@ class Look:
         if not isinstance(self.graphics, Graphics):
             raise ValueError("Invalid tracking graphics settings.")
         self.graphics.validate()
-        for value, kind in ((self.ascii_art, AsciiArt), (self.outline_art, OutlineArt), (self.collage_art, CollageArt)):
+        for value, kind in ((self.ascii_art, AsciiArt), (self.soft_ascii, SoftAscii),
+                            (self.outline_art, OutlineArt), (self.collage_art, CollageArt)):
             if not isinstance(value, kind):
                 raise ValueError("Invalid creative look settings.")
             value.validate()
+        if self.mode == SOFT_ASCII and self.soft_ascii.full_tone < self.dots.hide_shadows:
+            raise ValueError("Full strength must be at or above Hide shadows.")
         return self
 
 
@@ -96,6 +100,8 @@ SCENE_LOOKS = {
                                   label_density=75, label_size=110)),
     ASCII: Look(ASCII, 100, 8, "#9CF9CE", min_boxes=0, max_boxes=20, links=False, labels=False,
                 graphics=Graphics(marks="None"), ascii_art=AsciiArt(algorithm="Bayer 4×4")),
+    SOFT_ASCII: Look(SOFT_ASCII, 100, 8, "#9CF9CE", min_boxes=0, links=False, labels=False,
+                     graphics=Graphics(marks="None"), ascii_art=AsciiArt(algorithm="Off")),
     CONTOURS: Look(CONTOURS, 100, 8, "#A3F7E9", min_boxes=0, links=False, labels=False),
     COLLAGE: Look(COLLAGE, 100, 9, "#B8CFED", max_boxes=27),
     CCTV: Look(CCTV, 100, 9, "#B8CFED", max_boxes=27),
@@ -108,6 +114,8 @@ DOTS_LOOK = Look(DOTS)
 FULL_FRAME_LOOKS = {DOTS: DOTS_LOOK, **SCENE_LOOKS}
 PRESETS = {
     "Soft Dots · Reference": DOTS_LOOK,
+    "Soft ASCII · Bright halftone": replace(SCENE_LOOKS[SOFT_ASCII], dots=DotsSettings(
+        size=13, hide_shadows=87, brightness=57, contrast=100)),
     **SCENE_LOOKS,
     "Pulsing network": Look(NETWORK, 86, 9, "#BEEFF4", min_boxes=4, max_boxes=27,
                             graphics=Graphics(marks="None", line_style="Curved", path_motion="Pulse",
@@ -146,7 +154,7 @@ def decode_preset_look(data):
             if not isinstance(fields["graphics"], dict):
                 raise ValueError("Invalid tracking graphics settings.")
             fields["graphics"] = Graphics(**fields["graphics"])
-        for key, kind in (("ascii_art", AsciiArt), ("outline_art", OutlineArt)):
+        for key, kind in (("ascii_art", AsciiArt), ("soft_ascii", SoftAscii), ("outline_art", OutlineArt)):
             if key in fields:
                 if not isinstance(fields[key], dict):
                     raise ValueError("Invalid creative look settings.")

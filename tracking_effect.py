@@ -10,6 +10,8 @@ import cv2
 import numpy as np
 
 from collage_art import CollageMedia
+from creative_settings import SOFT_ASCII
+from soft_ascii import SoftAsciiRenderer
 from dots_effect import DOTS, DotsRenderer
 from graphics_settings import needs_scene_tracks
 from nexus_video import H264Writer, verify_h264
@@ -47,6 +49,7 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
     automatic = look.mode in SCENE_MODES
     effect = None if automatic or is_dots else Effect(look)
     dots = DotsRenderer(look.dots) if is_dots else None
+    soft = SoftAsciiRenderer(look) if look.mode == SOFT_ASCII else None
     scene = SceneTracker(look.detail, look) if automatic and has_data else None
 
     media = CollageMedia()
@@ -125,7 +128,7 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
                             if resize:
                                 region = [transform_track(track, factors) for track in region]
                             frame = paint_scene(frame, region, look, index, fps,
-                                                scene.crop_ids if scene is not None else None, media)
+                                                scene.crop_ids if scene is not None else None, media, soft)
                         elif is_dots:
                             frame = dots.frame(frame)
                         else:

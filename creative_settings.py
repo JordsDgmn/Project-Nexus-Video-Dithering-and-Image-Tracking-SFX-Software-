@@ -6,6 +6,7 @@ import re
 
 COLLAGE = "CCTV Studio"
 CONTOURS = "Outline detection"
+SOFT_ASCII = "Soft ASCII"
 ASCII_ALGORITHMS = ("Legacy", "Off", "Bayer 2×2", "Bayer 4×4", "Bayer 8×8", "Random", "Floyd–Steinberg", "Atkinson")
 ASCII_SAMPLES = ("Luminance", "Edges", "Local contrast", "Luma + edges", "Structure")
 GLYPHS = {"Classic": " .:-=+*#%@", "Terminal": " .0123456789ABCDEF", "Dense": " .+:=!*%#@",
@@ -78,6 +79,36 @@ class AsciiArt:
         check_colors((self.shadows, self.mids, self.highlights))
         if self.low > self.high:
             raise ValueError("Tone start must be at or below tone end.")
+        return self
+
+
+SOFT_ASCII_RANGES = {
+    "pitch_x": (35, 260), "pitch_y": (35, 260), "fill": (8, 100),
+    "stretch_x": (35, 220), "stretch_y": (35, 220), "full_tone": (1, 100),
+    "size_curve": (0, 250), "ink_curve": (0, 250), "lift": (0, 100),
+}
+GLYPH_MODES = ("Tone ramp", "Fixed glyph")
+
+
+@dataclass(frozen=True)
+class SoftAscii:
+    pitch_x: int = 100
+    pitch_y: int = 100
+    fill: int = 94
+    stretch_x: int = 100
+    stretch_y: int = 100
+    full_tone: int = 100
+    size_curve: int = 76
+    ink_curve: int = 78
+    lift: int = 31
+    glyph_mode: str = "Tone ramp"
+    glyph: str = "+"
+
+    def validate(self):
+        check_ranges(self, SOFT_ASCII_RANGES)
+        check_options(self, {"glyph_mode": GLYPH_MODES})
+        if not isinstance(self.glyph, str) or len(self.glyph) != 1 or not 33 <= ord(self.glyph) <= 126:
+            raise ValueError("Enter one visible ASCII character for Fixed glyph.")
         return self
 
 

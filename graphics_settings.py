@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from creative_settings import CONTOURS
+from creative_settings import CONTOURS, SOFT_ASCII
 
 
 CLEAN = "Clean blobs"
@@ -10,7 +10,7 @@ NETWORK = "Line network"
 VECTORS = "Motion vectors"
 WORDS = "Word scatter"
 ASCII = "ASCII texture"
-GRAPHIC_MODES = (CLEAN, NETWORK, VECTORS, WORDS, ASCII)
+GRAPHIC_MODES = (CLEAN, NETWORK, VECTORS, WORDS, ASCII, SOFT_ASCII)
 
 DETECTORS = ("Features", "Motion blobs", "Bright blobs", "Dark blobs")
 MARKS = ("Boxes + text", "Boxes", "Text", "None")
@@ -96,7 +96,7 @@ class Graphics:
 def needs_scene_tracks(look):
     if look.mode == CONTOURS:
         return False
-    if look.mode != ASCII:
+    if look.mode not in (ASCII, SOFT_ASCII):
         return True
     config = look.graphics
     return (config.marks in ("Boxes + text", "Boxes")
