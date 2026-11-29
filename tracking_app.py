@@ -8,6 +8,7 @@ from queue import Empty, Queue
 import sys
 from threading import Event, Thread
 import time
+import traceback
 import tkinter as tk
 from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
 
@@ -27,6 +28,8 @@ from nexus_presets import (
     load_settings, name_path, save_settings,
 )
 from nexus_preview import PREVIEW_QUALITY, AdaptivePreview, PreviewSpec, PreviewWorker
+from preview_health import STAGES, SessionHealth
+from preview_proxy import PreviewMedia
 from scene_effects import CCTV, SCENE_MODES
 from studio_effects import (
     ARTWORK, AUTO, FULL_FRAME_LOOKS, FULL_FRAME_MODES, MODES, OUTLINE,
@@ -45,7 +48,7 @@ ACCENT = "#78edbe"
 class TrackingApp(TkinterDnD.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Project Nexus — Live Studio v3")
+        self.title("Project Nexus — Live Studio v4")
         self.geometry("1100x780")
         self.minsize(920, 650)
         self.configure(bg=BG)
@@ -56,8 +59,15 @@ class TrackingApp(TkinterDnD.Tk):
         self.clip = self.displayed = self.inspector = self.dots_panel = self.graphics_panel = None
         self.creative_panel = self.preview_bounds = None
         self.placing_tile = False
-        self.worker = PreviewWorker()
+        self.health = SessionHealth()
+        self.worker = PreviewWorker(self.health.log)
+        self.retired_worker = None
+        self.health.log("Session", "Nexus Live Studio v4 started.")
+        self.canvas_picture = None
+        self.loading_path = None
+        self.buffer_text = None
         self.preview_token = self.pending_since = None
+        self.pending_frame = 0
         self.refresh_job = None
         self.setting_look = False
         self.preview_clock = None
@@ -79,6 +89,7 @@ class TrackingApp(TkinterDnD.Tk):
         self.target = tk.StringVar(value=AUTO)
         self.quality = tk.StringVar(value=defaults.quality)
         self.preview_quality = tk.StringVar(value="Auto")
+        self.use_preview_proxy = tk.BooleanVar(value=True)
         self.preview_info = tk.StringVar(value="")
         self.preset_label = tk.StringVar(value="")
         self.active_mode, self.active_target = defaults.mode, AUTO
@@ -260,6 +271,7 @@ class TrackingApp(TkinterDnD.Tk):
         return field
 
     def show_inspector(self):
+        self.inspector_button.configure(text="Inspector")
         if self.inspector is None:
             self.inspector = DiagnosticsWindow(self)
         else:
@@ -662,6 +674,7 @@ class TrackingApp(TkinterDnD.Tk):
             return
         self.stop_preview()
         self.loading_clip = True
+        self.loading_path = path
         self.track_button.configure(state="disabled")
         self.look_button.configure(state="disabled")
         for widget in (self.scrubber, self.first_button, self.compare_button):
@@ -671,6 +684,10 @@ class TrackingApp(TkinterDnD.Tk):
 
     def accept_clip(self, clip, frame):
         self.loading_clip = False
+        self.loading_path = None
+        self.health.reset_clip()
+        self.health.log("Clip opened", clip.path.name, size=f"{clip.width} × {clip.height}",
+                        fps=round(clip.fps, 4), codec=clip.codec, frame_count=clip.frames)
         self.clip = clip
         self.adaptive = AdaptivePreview()
         self.source, self.first = clip.path, frame
@@ -692,8 +709,10 @@ class TrackingApp(TkinterDnD.Tk):
 
     def show(self, frame, preview=False):
         canvas = self.canvas
-        canvas.delete("all")
-        self.selection = None
+        if not preview or self.canvas_picture is None or frame is None or self.selection is not None:
+            canvas.delete("all")
+            self.canvas_picture = None
+            self.selection = None
         width, height = canvas.winfo_width(), canvas.winfo_height()
         if frame is None:
             self.preview_bounds = None
@@ -707,9 +726,15 @@ class TrackingApp(TkinterDnD.Tk):
         w, h = max(1, int(source_w * scale)), max(1, int(source_h * scale))
         x, y = (width - w) // 2, (height - h) // 2
         self.preview_bounds = (x, y, w, h)
-        rgb = cv2.cvtColor(cv2.resize(frame, (w, h)), cv2.COLOR_BGR2RGB)
-        self.image = tk.PhotoImage(data=f"P6\n{w} {h}\n255\n".encode() + rgb.tobytes(), format="PPM")
-        canvas.create_image(x, y, image=self.image, anchor="nw")
+        pixels = frame if (source_w, source_h) == (w, h) else cv2.resize(frame, (w, h))
+        rgb = cv2.cvtColor(pixels, cv2.COLOR_BGR2RGB)
+        ppm = f"P6\n{w} {h}\n255\n".encode() + rgb.tobytes()
+        if self.canvas_picture is None:
+            self.image = tk.PhotoImage(data=ppm, format="PPM")
+            self.canvas_picture = canvas.create_image(x, y, image=self.image, anchor="nw")
+        else:
+            self.image.configure(data=ppm, format="PPM")
+            canvas.coords(self.canvas_picture, x, y)
         if not preview:
             self.bounds = (x, y, w, h)
             if self.target.get() == SURFACE:
@@ -883,10 +908,15 @@ class TrackingApp(TkinterDnD.Tk):
                 finalizing=lambda: self.events.put(("finalizing", None)),
             )
         except Cancelled:
+            self.health.log("Export cancelled", "Export was cancelled.", file=source.name, look=look.mode)
             self.events.put(("stop", "Tracking cancelled. No new export saved."))
         except Exception as error:
-            self.events.put(("stop", f"Export failed: {error}"))
+            detail = str(error) or type(error).__name__
+            self.health.log("Export error", detail, severity="error", file=source.name,
+                            look=look.mode, trace=traceback.format_exc(limit=8))
+            self.events.put(("stop", f"Export failed: {detail}"))
         else:
+            self.health.log("Export finished", destination.name, frames=count, tracking_gaps=len(lost), look=look.mode)
             self.events.put(("done", (destination, count, lost)))
 
     def poll(self):
@@ -934,6 +964,8 @@ class TrackingApp(TkinterDnD.Tk):
                 self.status.set(self.summary())
             else:
                 self.status.set(data)
+                if data.startswith("Export failed"):
+                    self.inspector_button.configure(text="Inspector · Error")
             return
 
 
@@ -1072,6 +1104,7 @@ class TrackingApp(TkinterDnD.Tk):
             self.after_cancel(self.refresh_job)
             self.refresh_job = None
         self.worker.request("reset")
+        self.health.finish_wait("Preview reset")
         self.preview_token = None
         if self.preview_poll is not None:
             self.after_cancel(self.preview_poll)
@@ -1084,17 +1117,20 @@ class TrackingApp(TkinterDnD.Tk):
         self.show(self.first)
 
     def begin_buffer(self, text):
-        self.activity = text.rstrip("…")
-        self.status.set(text)
+        if self.buffer_text != text:
+            self.buffer_text = text
+            self.activity = text.rstrip("…")
+            self.status.set(text)
         if str(self.progress.cget("mode")) != "indeterminate":
             self.progress.configure(mode="indeterminate", value=0)
             self.progress.start(12)
 
     def end_buffer(self):
-        if not self.busy and str(self.progress.cget("mode")) == "indeterminate":
-            self.progress.stop()
-            self.progress.configure(mode="determinate", value=0)
         if not self.busy:
+            if self.buffer_text is not None:
+                self.progress.stop()
+                self.progress.configure(mode="determinate", value=0)
+                self.buffer_text = None
             self.activity = "Ready"
 
     def request_frame(self, frame, reason=None):
@@ -1103,13 +1139,26 @@ class TrackingApp(TkinterDnD.Tk):
             return
         edge = self.preview_edge()
         if self.preview_channel == "export" and self.result is not None:
-            spec = PreviewSpec(self.result, edge=edge)
+            scale = QUALITY[self.last_render_look.quality]
+            width, height = (max(2, round(side*scale)) for side in (self.clip.width, self.clip.height))
+            media = PreviewMedia(width+width%2, height+height%2, self.count, self.clip.fps)
+            spec = PreviewSpec(self.result, edge=edge, media=media, use_proxy=self.use_preview_proxy.get())
         else:
             try:
                 look = None if self.compare.get() else self.current_look()
                 if look is not None:
                     look = with_settings(look, quality=Look().quality)
-                spec = PreviewSpec(self.source, look, self.box, self.target.get() == SURFACE, edge)
+                planar = self.target.get() == SURFACE
+                media = PreviewMedia(self.clip.width, self.clip.height, self.clip.frames, self.clip.fps)
+                use_proxy = self.use_preview_proxy.get()
+                if use_proxy and look is not None and self.box is not None and media.heavy:
+                    if planar:
+                        xs, ys = zip(*self.box)
+                        extent = min(max(xs)-min(xs), max(ys)-min(ys))
+                    else:
+                        extent = min(self.box[2:])
+                    use_proxy = extent * min(media.proxy_size)/min(media.size) >= 32
+                spec = PreviewSpec(self.source, look, self.box, planar, edge, media, use_proxy)
             except ValueError as error:
                 self.end_buffer()
                 self.status.set(str(error))
@@ -1121,10 +1170,11 @@ class TrackingApp(TkinterDnD.Tk):
         self.submit_preview("frame", spec, frame)
 
     def submit_preview(self, command, *args):
+        self.pending_frame = args[1] if command == "frame" else 0
         self.preview_token = self.worker.request(command, *args)
         self.pending_since = time.monotonic()
         if self.preview_poll is None:
-            self.preview_poll = self.after(12, self.poll_preview)
+            self.preview_poll = self.after(6 if self.preview_playing else 12, self.poll_preview)
 
     def poll_preview(self):
         self.preview_poll = None
@@ -1140,12 +1190,16 @@ class TrackingApp(TkinterDnD.Tk):
                 continue
             self.preview_token = None
             latency = time.monotonic() - self.pending_since
+            details = {"media": self.worker.media_status, "frame": self.pending_frame+1}
+            if kind == "frame" and self.health.wait is not None:
+                details["stages_ms"] = {key: round(value) for key, value in data[2]["stages"].items()}
+            self.health.finish_wait("Frame ready" if kind in ("frame", "open") else kind, **details)
             self.end_buffer()
             if kind == "open":
                 self.accept_clip(*data)
             elif kind == "frame":
                 self.preview_stats = latency * 1000
-                self.show_preview_frame(*data, latency)
+                self.show_preview_frame(data[0], data[1], latency, data[2])
             elif kind == "end" and self.preview_playing and self.preview_loop.get() and self.position > 0:
                 self.restart_preview_loop()
             else:
@@ -1159,15 +1213,48 @@ class TrackingApp(TkinterDnD.Tk):
                     state = "normal" if self.target.get() == AUTO or self.box else "disabled"
                     self.track_button.configure(state=state)
                     self.look_button.configure(state=state)
+                if kind != "end":
+                    self.inspector_button.configure(text="Inspector · Error")
                 self.status.set("End of preview." if kind == "end" else f"Could not load frame: {data}")
         if self.preview_token is not None and self.preview_poll is None:
-            if self.preview_playing and time.monotonic() - self.pending_since > .24:
-                self.begin_buffer("Buffering preview…")
-            self.preview_poll = self.after(12, self.poll_preview)
+            self.update_preview_wait()
+            self.preview_poll = self.after(6 if self.preview_playing else 12, self.poll_preview)
 
-    def show_preview_frame(self, frame, image, latency):
+    def update_preview_wait(self):
+        elapsed = time.monotonic() - self.pending_since
+        if elapsed <= .24:
+            return
+        stage = self.worker.phase
+        self.health.pending(self.preview_token, self.pending_since, stage,
+                            frame=self.pending_frame+1, look=self.active_mode, work=stage,
+                            media=self.worker.media_status)
+        if stage == "proxy":
+            done, total = self.worker.proxy_progress or (0, 0)
+            if total:
+                percentage = min(99, 100*done//total)
+                text = f"Preparing preview copy · {percentage}%"
+                if self.buffer_text != text:
+                    self.buffer_text = text
+                    self.activity = "Preparing preview copy"
+                    self.status.set(text)
+                    self.progress.stop()
+                    self.progress.configure(mode="determinate", value=percentage)
+                return
+            self.begin_buffer("Preparing preview copy…")
+        else:
+            self.begin_buffer(f"Buffering · {STAGES.get(stage, 'Waiting for frame').lower()}…")
+
+    def show_preview_frame(self, frame, image, latency, timing):
+        previous = self.position
         self.displayed = image
+        started = time.perf_counter()
         self.show(image, preview=True)
+        display = (time.perf_counter() - started) * 1000
+        height, width = image.shape[:2]
+        fps = self.clip.fps or 30
+        skipped = max(0, frame - previous - 1) if self.preview_playing else 0
+        self.health.frame(frame, (width, height), timing, latency, display, skipped, self.preview_playing,
+                          fps, self.active_mode)
         self.set_timeline(frame)
         total = self.timeline_length()
         track_lost = self.preview_channel == "export" and frame in self.lost
@@ -1183,6 +1270,8 @@ class TrackingApp(TkinterDnD.Tk):
                 self.preview_fps = speed if self.preview_fps is None else .25 * speed + .75 * self.preview_fps
             else:
                 self.preview_fps = None
+            if self.last_presented is None or "proxy" in timing["stages"]:
+                self.preview_clock = now, frame
             self.last_presented = now
             if total and frame + 1 >= total:
                 if total > 1 and self.preview_loop.get():
@@ -1195,15 +1284,15 @@ class TrackingApp(TkinterDnD.Tk):
             else:
                 self.activity = "Playing preview"
                 rate = self.clip.fps or 30
-                if self.preview_quality.get() == "Auto":
-                    self.adaptive.observe(latency, rate)
+                if self.preview_quality.get() == "Auto" and "proxy" not in timing["stages"]:
+                    work = sum(timing["stages"].get(name, 0.) for name in ("resize", "tracking", "effect"))
+                    self.adaptive.observe((work + display) / 1000, rate)
                 if self.can_skip_preview_frames():
                     start, origin = self.preview_clock
                     delay = max(1, round(1000 * (start + (frame + 1 - origin) / rate - now)))
                 else:
                     delay = max(1, round((1 / rate - latency) * 1000))
                 self.play_job = self.after(delay, self.advance_preview, frame + 1)
-        height, width = image.shape[:2]
         speed = f" · {self.preview_fps:.0f} fps" if self.preview_playing and self.preview_fps else ""
         self.preview_info.set(f"{width} × {height}{speed}")
 
@@ -1211,6 +1300,7 @@ class TrackingApp(TkinterDnD.Tk):
         self.play_job = None
         if self.preview_playing and self.preview_loop.get():
             self.preview_clock = time.monotonic(), 0
+            self.last_presented = None
             self.request_frame(0)
         else:
             self.pause_preview()
@@ -1224,8 +1314,44 @@ class TrackingApp(TkinterDnD.Tk):
             target = origin + int((time.monotonic() - start) * (self.clip.fps or 30))
             total = self.timeline_length()
             if total:
-                next_frame = min(total - 1, max(next_frame, target))
+                # Catch up a little at a time. Large jumps can trigger expensive seek-and-track work.
+                next_frame = min(total - 1, max(next_frame, min(next_frame+2, target)))
         self.request_frame(next_frame)
+
+    def restart_preview(self):
+        if self.busy:
+            return
+        if self.retired_worker is not None and self.retired_worker.thread.is_alive():
+            self.status.set("The previous decoder is still stopping.")
+            return
+        self.health.finish_wait("Decoder restarted")
+        self.health.log("Preview restart", "Preview decoder restarted.", frame=self.position+1)
+        self.inspector_button.configure(text="Inspector")
+        self.retired_worker = self.worker
+        self.retired_worker.stop()
+        self.worker = PreviewWorker(self.health.log)
+        self.preview_token = None
+        self.adaptive = AdaptivePreview()
+        if self.play_job is not None:
+            self.after_cancel(self.play_job)
+            self.play_job = None
+        if self.scrub_job is not None:
+            self.after_cancel(self.scrub_job)
+            self.scrub_job = None
+        if self.loading_clip and self.loading_path is not None:
+            self.begin_buffer("Opening video…")
+            self.submit_preview("open", self.loading_path)
+        elif self.clip is not None:
+            if self.preview_playing:
+                self.preview_clock = time.monotonic(), self.position
+            self.request_frame(self.position, reason="Restarting preview…")
+
+    def report_callback_exception(self, kind, error, trace):
+        detail = str(error) or kind.__name__
+        self.health.log("Interface error", detail, severity="error", frame=self.position+1,
+                        trace="".join(traceback.format_exception(kind, error, trace, limit=8)))
+        self.status.set("Nexus encountered an interface error. Open Inspector → Events for details.")
+        self.inspector_button.configure(text="Inspector · Error")
 
     def open_result(self):
         try:
@@ -1239,6 +1365,7 @@ class TrackingApp(TkinterDnD.Tk):
         else:
             self.stop_preview()
             self.worker.stop()
+            self.health.close()
             if self.inspector is not None:
                 self.inspector.close()
             if self.dots_panel is not None:

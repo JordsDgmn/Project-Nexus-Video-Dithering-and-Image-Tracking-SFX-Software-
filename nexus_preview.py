@@ -2,9 +2,11 @@
 
 from dataclasses import dataclass
 import math
+import traceback
 from pathlib import Path
 from queue import Queue
 from threading import Condition, Thread
+from time import perf_counter
 
 import cv2
 import numpy as np
@@ -13,7 +15,8 @@ from collage_art import CollageMedia
 from creative_settings import COLLAGE
 from dots_effect import DOTS, DotsRenderer
 from graphics_settings import needs_scene_tracks
-from scene_effects import SCENE_MODES, SceneTracker, paint_scene
+from preview_proxy import PreviewMedia, ProxyCancelled, ensure_proxy, open_decoder
+from scene_effects import SCENE_MODES, SceneTracker, paint_scene, transform_track
 from studio_effects import Effect, box_corners, surface_frames
 from track import tracked_frames
 
@@ -45,6 +48,8 @@ class PreviewSpec:
     selection: tuple = None
     planar: bool = False
     edge: int = 820
+    media: PreviewMedia | None = None
+    use_proxy: bool = True
 
 
 class AdaptivePreview:
@@ -65,6 +70,22 @@ class AdaptivePreview:
         elif self.fast >= 45 and self.level:
             self.level -= 1
             self.slow = self.fast = 0
+
+
+class FrameTiming:
+    def __init__(self, phase=None):
+        self.phase = phase
+        self.stages = {}
+        self.frames = self.seeks = 0
+
+    def run(self, name, operation, *args):
+        start = perf_counter()
+        if self.phase is not None:
+            self.phase(name)
+        try:
+            return operation(*args)
+        finally:
+            self.stages[name] = self.stages.get(name, 0.) + (perf_counter() - start) * 1000
 
 
 class Superseded(Exception):
@@ -92,7 +113,7 @@ def clip_info(path, capture, frame):
 
 
 def inspect_clip(path):
-    capture = cv2.VideoCapture(str(path))
+    capture = open_decoder(path)
     try:
         ok, frame = capture.read()
         if not ok:
@@ -112,16 +133,17 @@ def preview_size(frame, edge):
 
 
 class Stream:
-    def __init__(self, spec):
+    def __init__(self, spec, decode_path=None):
         self.spec = spec
+        self.decode_path = decode_path if decode_path is not None else spec.path
         self.media = CollageMedia()
-        self.capture = cv2.VideoCapture(str(spec.path))
+        self.capture = open_decoder(self.decode_path)
         if not self.capture.isOpened():
             self.close()
             raise ValueError("Could not open this clip for preview.")
         self.index = -1
         self.last = None
-        self.fps = self.capture.get(cv2.CAP_PROP_FPS) or 30
+        self.fps = (spec.media.fps if spec.media is not None else 0) or self.capture.get(cv2.CAP_PROP_FPS) or 30
         self.auto = spec.look is not None and spec.look.mode in SCENE_MODES
         self.track = self.auto and needs_scene_tracks(spec.look)
         self.dots = DotsRenderer(spec.look.dots) if spec.look is not None and spec.look.mode == DOTS else None
@@ -130,6 +152,19 @@ class Stream:
         self.tracker = self.iterator = self.effect = None
         self.original = self.raw = self.region = None
         self.tracks = ()
+        self.track_size = None
+
+    def mapped_selection(self):
+        selection = self.spec.selection
+        if self.decode_path == self.spec.path or self.spec.media is None:
+            return selection
+        fx = self.capture.get(cv2.CAP_PROP_FRAME_WIDTH) / self.spec.media.width
+        fy = self.capture.get(cv2.CAP_PROP_FRAME_HEIGHT) / self.spec.media.height
+        if self.spec.planar:
+            return tuple((x*fx, y*fy) for x, y in selection)
+        x, y, w, h = selection
+        left, top = round(x*fx), round(y*fy)
+        return left, top, max(1, round((x+w)*fx)-left), max(1, round((y+h)*fy)-top)
 
     def retune(self, spec):
         previous = self.spec
@@ -148,7 +183,7 @@ class Stream:
                     self.media.limit(set())
                     self.media.anchors.clear()
                 track = needs_scene_tracks(new)
-                if track and (track != self.track or previous.edge != spec.edge
+                if track and (track != self.track
                               or old.graphics.detection_key() != new.graphics.detection_key()
                               or old.detail != new.detail):
                     self.tracker = None
@@ -171,7 +206,12 @@ class Stream:
     def paint(self):
         frame = self.raw
         if self.auto:
-            return paint_scene(frame, self.tracks if self.track else (), self.spec.look, self.index, self.fps,
+            tracks = self.tracks if self.track else ()
+            if tracks and self.track_size != (frame.shape[1], frame.shape[0]):
+                w, h = self.track_size
+                factor = np.float32((frame.shape[1]/w, frame.shape[0]/h))
+                tracks = [transform_track(track, factor) for track in tracks]
+            return paint_scene(frame, tracks, self.spec.look, self.index, self.fps,
                                self.tracker.crop_ids if self.track and self.tracker is not None else None,
                                self.media)
         if self.dots is not None:
@@ -198,65 +238,92 @@ class Stream:
             raise ValueError("This video codec could not seek to the selected frame.")
         self.index = index - 1
 
-    def frame_at(self, target, cancelled, progress):
+    def frame_at(self, target, cancelled, progress, timing=None):
+        timing = timing if timing is not None else FrameTiming()
         if target == self.index and self.raw is not None:
             if self.last is None:
-                self.last = self.paint()
+                self.last = timing.run("effect", self.paint)
             return self.last
+        seek = None
         if self.track and (self.tracker is None or target < self.index or target > self.index + 15):
-            self.jump(max(0, target - 10))
+            seek = max(0, target-10)
             self.media.anchors.clear()
             self.tracker = SceneTracker(self.spec.look.detail, self.spec.look)
         elif self.manual and (self.iterator is None or target < self.index):
-            self.jump(0)
+            seek = 0
             self.effect = Effect(self.spec.look)
+            selection = self.mapped_selection()
             if self.spec.planar:
-                self.iterator = surface_frames(self.capture, self.spec.selection)
+                self.iterator = surface_frames(self.capture, selection)
             else:
-                self.iterator = tracked_frames(self.capture, self.spec.selection, max_tracking_edge=960)
-        elif not (self.track or self.manual) and target != self.index + 1:
-            self.jump(target)
+                self.iterator = tracked_frames(self.capture, selection, max_tracking_edge=960)
+        elif not (self.track or self.manual) and (target < self.index or target > self.index+6):
+            seek = target
+        if seek is not None and not (seek == 0 and self.index == -1):
+            timing.run("seek", self.jump, seek)
+            timing.seeks += 1
 
         while self.index < target:
             if cancelled():
                 raise Superseded
+            timing.frames += 1
+            if not (self.track or self.manual) and self.index+1 < target:
+                if not timing.run("decode", self.capture.grab):
+                    raise EOFError
+                self.index += 1
+                continue
             if self.manual:
                 try:
-                    original, region = next(self.iterator)
+                    original, self.region = timing.run("manual", next, self.iterator)
                 except StopIteration as error:
                     raise EOFError from error
-                self.region = region
             else:
-                ok, original = self.capture.read()
+                ok, original = timing.run("decode", self.capture.read)
                 if not ok:
                     raise EOFError
             self.original = original
-            self.raw = preview_size(original, self.spec.edge)
+            self.raw = self.last = None
             self.index += 1
-            self.last = None
             if self.track:
-                self.tracks = self.tracker.update(self.raw)
+                work = timing.run("resize", preview_size, original, 640)
+                self.track_size = work.shape[1], work.shape[0]
+                self.tracks = timing.run("tracking", self.tracker.update, work)
+                if self.index == target and self.spec.edge == 640:
+                    self.raw = work
             if self.manual and self.index < target and self.index % 12 == 0:
                 progress(self.index, target)
-        self.last = self.paint()
+        if self.raw is None:
+            self.raw = timing.run("resize", preview_size, self.original, self.spec.edge)
+        self.last = timing.run("effect", self.paint)
         return self.last
 
 
 class PreviewWorker:
     """Keep at most one pending request and one open video decoder."""
 
-    def __init__(self):
+    def __init__(self, event=None):
+        self.event = event
+        self.phase = "idle"
+        self.media_status = "Source video"
+        self.proxy_progress = None
+        self.proxy_source = None
         self.condition = Condition()
         self.replies = Queue()
         self.pending = None
         self.serial = 0
         self.closed = False
-        Thread(target=self.run, daemon=True, name="Nexus preview").start()
+        self.thread = Thread(target=self.run, daemon=True, name="Nexus preview")
+        self.thread.start()
 
     def request(self, command, *args):
         with self.condition:
             self.serial += 1
             self.pending = (self.serial, command, args)
+            if command in ("open", "reset"):
+                self.proxy_source = None
+            elif command == "frame":
+                spec = args[0]
+                self.proxy_source = spec.path if spec.use_proxy and spec.media and spec.media.heavy else None
             self.condition.notify()
             return self.serial
 
@@ -270,8 +337,20 @@ class PreviewWorker:
             self.closed = True
             self.condition.notify()
 
+    def set_phase(self, name):
+        self.phase = name
+
+    def report_proxy(self, done, total):
+        self.proxy_progress = done, total
+
+    def notify(self, event, message, **details):
+        if self.event is not None:
+            self.event(event, message, **details)
+
     def run(self):
         stream = None
+        resolved = None
+        decode_path = None
         try:
             while True:
                 with self.condition:
@@ -298,20 +377,72 @@ class PreviewWorker:
                         if stream is not None:
                             stream.close()
                             stream = None
+                        resolved = None
+                        self.media_status = "Source video"
+                        self.phase = "open"
                         result = inspect_clip(args[0])
                     else:
                         spec, frame = args
+                        timing = FrameTiming(self.set_phase)
+                        started = perf_counter()
+                        proxy = spec.use_proxy and spec.media is not None and spec.media.heavy
+                        key = spec.path, spec.media if proxy else None
+                        if key != resolved:
+                            if stream is not None:
+                                stream.close()
+                                stream = None
+                            decode_path = spec.path
+                            self.media_status = "Source video"
+                            if proxy:
+                                self.proxy_progress = (0, spec.media.frames)
+                                self.media_status = "Preparing preview copy"
+                                try:
+                                    decode_path, cached = timing.run("proxy", ensure_proxy, spec.path, spec.media,
+                                        lambda: self.closed or self.proxy_source != spec.path, self.report_proxy)
+                                except ProxyCancelled:
+                                    self.media_status = "Source video"
+                                    raise
+                                except (ValueError, OSError) as error:
+                                    self.media_status = "Source video · preview copy unavailable"
+                                    self.notify("Proxy fallback", str(error), severity="warning", file=spec.path.name)
+                                else:
+                                    w, h = spec.media.proxy_size
+                                    self.media_status = f"Preview copy · {w} × {h}"
+                                    self.notify("Preview copy", "Reused cached copy." if cached else "Built local copy.",
+                                                file=spec.path.name, dimensions=f"{w} × {h}",
+                                                milliseconds=round(timing.stages["proxy"]))
+                            resolved = key
+                        if cancelled():
+                            raise Superseded
                         if stream is not None and stream.spec != spec and not stream.retune(spec):
                             stream.close()
                             stream = None
                         if stream is None:
-                            stream = Stream(spec)
-                        result = frame, stream.frame_at(frame, cancelled, report)
-                except Superseded:
+                            stream = timing.run("setup", Stream, spec, decode_path)
+                        image = stream.frame_at(frame, cancelled, report, timing)
+                        result = frame, image, {"stages": timing.stages, "frames_read": timing.frames,
+                                                "seeks": timing.seeks, "worker_ms": (perf_counter()-started)*1000,
+                                                "media": self.media_status}
+                except (Superseded, ProxyCancelled):
                     continue
                 except EOFError:
-                    self.replies.put((token, "end", None))
+                    expected = spec.media.frames if command == "frame" and spec.media is not None else 0
+                    if expected and frame < expected:
+                        message = f"The decoder stopped before frame {frame+1:,} of {expected:,}."
+                        self.notify("Unexpected end", message, severity="error", file=spec.path.name,
+                                    frame=frame+1, stage=self.phase)
+                        if stream is not None:
+                            stream.close()
+                            stream = None
+                        self.replies.put((token, "error", message))
+                    else:
+                        self.replies.put((token, "end", None))
                 except Exception as error:
+                    self.notify("Preview error", str(error) or type(error).__name__, severity="error",
+                                stage=self.phase, file=(args[0].name if command == "open" else
+                                                       args[0].path.name if command == "frame" else None),
+                                frame=(args[1]+1 if command == "frame" else 1),
+                                trace=traceback.format_exc(limit=8))
                     if stream is not None:
                         stream.close()
                         stream = None
@@ -319,6 +450,8 @@ class PreviewWorker:
                 else:
                     if not cancelled():
                         self.replies.put((token, command, result))
+                finally:
+                    self.phase = "idle"
         finally:
             if stream is not None:
                 stream.close()
