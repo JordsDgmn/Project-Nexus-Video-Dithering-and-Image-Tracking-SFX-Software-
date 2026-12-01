@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from ascii_art import bayer
-from nexus_paths import stroke
+from nexus_paths import keep_path, stroke
 
 
 def detect_contours(frame, spec):
@@ -71,16 +71,17 @@ def render_outline(frame, look, index, fps):
     unit = max(.5, short / 540)
     image = cv2.convertScaleAbs(frame, alpha=1-options.background/100)
     tint = tuple(bytes.fromhex(look.tint[1:])[::-1])
-    if not options.alpha:
+    finish = look.finish
+    if not options.alpha or not finish.density:
         return image
     time = index / max(1, fps) * options.speed / 100 * look.animation_speed / 100
     spacing = max(2, round(options.spacing*unit))
-    width = max(.10, options.stroke/100 * unit)
+    width = finish.pixels(max(.10, options.stroke/100 * unit))
     alpha = options.alpha/100
     style = options.style
     ink = np.zeros((h, w), np.uint8) if style == "Dither" else None
     for i, matches in enumerate(detect_contours(frame, options)):
-        if ((i * 67) % 100) >= options.density:
+        if ((i * 67) % 100) >= options.density or not keep_path(i+321, finish.density):
             continue
         xy = matches.copy()
         phase = time*4 + i*.713
@@ -121,7 +122,10 @@ def render_outline(frame, look, index, fps):
                         cv2.putText(tile, char, local, cv2.FONT_HERSHEY_PLAIN, font_size, tint, 1, cv2.LINE_AA)
                     cv2.addWeighted(tile, value, roi, 1-value, 0, dst=roi)
         elif ink is not None:
-            cv2.polylines(ink, [np.rint(xy).astype(np.int32)], True, 255, max(1, round(width*2)), cv2.LINE_AA)
+            if finish.width:
+                stroke(ink, xy, 255, width, closed=True)
+            else:
+                cv2.polylines(ink, [np.rint(xy).astype(np.int32)], True, 255, max(1, round(width*2)), cv2.LINE_AA)
         else:
             if style == "Echo":
                 shift = options.amplitude * unit * (.16+.10*math.sin(phase))

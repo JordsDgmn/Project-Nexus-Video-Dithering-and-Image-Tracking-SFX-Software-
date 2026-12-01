@@ -1,7 +1,8 @@
-"""Modeless controls and field help for Nexus's creative looks."""
+"""Effect-specific tabs and field help for Nexus Live controls."""
 
 from dataclasses import asdict, replace
 from pathlib import Path
+from secrets import randbelow
 import tkinter as tk
 from tkinter import colorchooser, filedialog, ttk
 
@@ -10,32 +11,23 @@ from creative_settings import (
     COLLAGE, CONTOURS, SOFT_ASCII, SOFT_ASCII_RANGES, DEPTH_CUES, GLYPHS, GLYPH_MODES, GLYPH_ORDER,
     MAX_TILES, OUTLINE_DETECTORS,
     OUTLINE_RANGES, OUTLINE_STYLES, TILE_BLENDS, TILE_RANGES, TILE_SOURCES, TONES, VideoTile,
+    TORUS, TORUS_ANCHORS, TORUS_LAYOUTS, TORUS_PALETTES, TORUS_RANGES, TorusArt,
 )
 from dots_effect import BACKDROPS, BLENDS, BLURS, DOT_RANGES, FILTERS, GRADES, GRADIENTS, DotsSettings
 from graphics_settings import ASCII, ASCII_BACKDROPS, ASCII_COLORS
 
 
-MODES = (ASCII, SOFT_ASCII, CONTOURS, COLLAGE)
-TITLES = {ASCII: "ASCII studio", SOFT_ASCII: "Soft ASCII settings", CONTOURS: "Outline settings", COLLAGE: "CCTV Studio"}
+MODES = (ASCII, SOFT_ASCII, CONTOURS, COLLAGE, TORUS)
+TITLES = {ASCII: "ASCII studio", SOFT_ASCII: "Soft ASCII settings", CONTOURS: "Outline settings", COLLAGE: "CCTV Studio", TORUS: "Torus settings"}
 ASCII_FIELDS = ("ascii_size", "ascii_ramp", "ascii_color", "ascii_backdrop", "ascii_dither")
 SOFT_GRAPHICS = ("ascii_ramp", "ascii_color")
 SOFT_BACKDROPS = tuple("Glyphs only" if mode == "Dots only" else mode for mode in BACKDROPS)
 
 
-class CreativePanel(tk.Toplevel):
-    def __init__(self, app, look):
-        super().__init__(app)
+class CreativePanel(ttk.Frame):
+    def __init__(self, parent, app, look):
+        super().__init__(parent)
         self.app, self.mode = app, look.mode
-        self.title(f"Nexus · {TITLES[self.mode]}")
-        self.geometry("695x550")
-        self.minsize(625, 490)
-        app.update_idletasks()
-        right = app.winfo_rootx() + app.winfo_width()
-        x = max(0, min(right-350, app.winfo_screenwidth()-715))
-        y = max(0, min(app.winfo_rooty()+27, app.winfo_screenheight()-600))
-        self.geometry(f"+{x}+{y}")
-        self.transient(app)
-        self.protocol("WM_DELETE_WINDOW", self.finish)
         self.vars = {}
         self.pending = None
         self.syncing = False
@@ -52,8 +44,12 @@ class CreativePanel(tk.Toplevel):
             self.add_values(self.soft_values(look))
             self.soft_tabs()
         elif self.mode == CONTOURS:
-            self.add_values(asdict(look.outline_art))
+            self.add_values({key: value for key, value in asdict(look.outline_art).items()
+                             if key not in ("stroke", "density")})
             self.outline_tabs()
+        elif self.mode == TORUS:
+            self.add_values(asdict(look.torus))
+            self.torus_tabs()
         else:
             self.collage = look.collage_art
             self.tile_index = self.caption_index = 0
@@ -67,10 +63,7 @@ class CreativePanel(tk.Toplevel):
         footer = ttk.Frame(self, padding=(13, 4))
         footer.pack(fill="x")
         ttk.Label(footer, textvariable=self.help, wraplength=555, justify="left").pack(fill="x", pady=(0, 5))
-        row = ttk.Frame(footer)
-        row.pack(fill="x")
-        ttk.Label(row, textvariable=self.feedback, wraplength=470).pack(side="left", fill="x", expand=True)
-        ttk.Button(row, text="Close", command=self.finish).pack(side="right")
+        ttk.Label(footer, textvariable=self.feedback, wraplength=540).pack(fill="x")
 
     def add_values(self, values, prefix=""):
         for key, value in values.items():
@@ -299,7 +292,6 @@ class CreativePanel(tk.Toplevel):
             ("blur", "Pre-smoothing", "Reduces noise and small textures before detecting edges."),
             ("length", "Minimum contour length", "Raises the minimum length of a contour relative to the frame."),
             ("count", "Maximum contours", "Caps the number of strongest surviving contours."),
-            ("density", "Keep contours %", "Thins the remaining contours using a repeatable pattern."),
         ), OUTLINE_RANGES, start=1)
 
         page = self.page("Depth", "Select a band of estimated depth. Narrow the range before moving the near-to-far slider.")
@@ -315,14 +307,65 @@ class CreativePanel(tk.Toplevel):
         self.field(page, 0, "style", "Contour style", "Dither breaks contours with a screen. ASCII places changing glyphs along them.",
                    choices=OUTLINE_STYLES)
         self.scales(page, (
-            ("stroke", "Line width %", "Controls stroke width. Values below 100 give lighter, finer antialiased strokes."),
-            ("alpha", "Line opacity %", "Blends the drawn outline into the backdrop."),
+            ("alpha", "Outline ink %", "Blends the outline into the backdrop before the overall effect opacity."),
             ("amplitude", "Motion distance", "Changes displacement in Wavy, Erratic, and Echo."),
             ("spacing", "Pattern spacing", "Sets spacing for dashes, dots and glyphs. It also affects Angular and Dither."),
-            ("speed", "Animation speed %", "Controls the animation rate independently of edge detection."),
+            ("speed", "Animation speed %", "Controls the animation rate within the overall animation speed."),
             ("background", "Dim footage %", "Darkens the underlying footage to show the lines more clearly."),
         ), OUTLINE_RANGES, start=1)
-        self.field(page, 7, "glyphs", "Outline glyphs", "Characters to cycle through in the ASCII contour style.")
+        self.field(page, 6, "glyphs", "Outline glyphs", "Characters to cycle through in the ASCII contour style.")
+        ttk.Label(page, text="Set width and density on the Appearance tab.").grid(
+            row=7, column=0, columnspan=3, sticky="w", pady=9)
+
+    def torus_tabs(self):
+        shape = self.page("Shape", "Adjust the ring's form, orientation, and placement.")
+        self.scales(shape, (
+            ("size", "Ring size %", "Scales the ring relative to the short side of the image."),
+            ("tube", "Tube radius %", "Thickens the tube around the opening."),
+            ("lobes", "Lobes", "Number of repeating bulges around the ring."),
+            ("deform", "Deformation %", "Changes how far the lobes and ripples bend the ring."),
+            ("twist", "Twists per strand", "Winds each filament around the tube. The sign sets its direction."),
+            ("flatten", "Depth scale %", "Flattens or thickens the ring along its depth axis."),
+            ("tilt", "Tilt (°)", "Tips the ring toward an edge-on view."),
+            ("rotation", "Rotation (°)", "Turns the ring in the image plane."),
+            ("x", "Center X %", "Positions the ring from left to right."),
+            ("y", "Center Y %", "Positions the ring from top to bottom."),
+        ), TORUS_RANGES)
+        tracking = self.page("Tracking", "Attach the ring to points in the video. Choose the point detector in Live controls → Detector.")
+        self.field(tracking, 0, "anchor_mode", "Attach to", "Track points anchors the torus to the footage. Free ring runs independently.",
+                   choices=TORUS_ANCHORS)
+        self.scales(tracking, (
+            ("anchors", "Maximum anchors", "Uses this many persistent points from the detector."),
+            ("follow", "Center follow %", "Moves the ring's center toward the tracked points."),
+            ("track_pull", "Filament pull %", "Bends nearby filaments toward the tracked points."),
+            ("tethers", "Tether visibility %", "Shows links from the torus to the anchor points. Zero hides them."),
+        ), TORUS_RANGES, start=1)
+
+        group = self.page("Variation", "Use a fixed seed to reproduce the same filament layout.")
+        self.field(group, 0, "layout", "Layout", "Choose evenly spaced filaments, bundles, or random spacing.",
+                   choices=TORUS_LAYOUTS)
+        self.scales(group, (
+            ("strands", "Strands", "Sets how many filaments the ring contains before the global density control."),
+            ("groups", "Bundles", "Sets how many groups the Clusters layout creates."),
+            ("grouping", "Bundle strength %", "Pulls filaments closer to each bundle's center in Clusters."),
+            ("scatter", "Scatter %", "Spreads filaments and motes farther from the tube."),
+            ("particles", "Floating particles", "Sets the number of points around the ring."),
+            ("seed", "Random seed", "Reuse this number to get the same variation."),
+        ), TORUS_RANGES, start=1)
+        ttk.Button(group, text="Shuffle seed", command=lambda: self.vars["seed"].set(randbelow(1000000))).grid(
+            row=7, column=1, sticky="w", pady=8)
+
+        motion = self.page("Motion & color", "Adjust the movement, palette, and brightness of the source footage.")
+        self.field(motion, 0, "palette", "Palette", "Custom uses the Effect tint on the Appearance tab.",
+                   choices=tuple(TORUS_PALETTES))
+        self.scales(motion, (
+            ("spin", "Spin speed %", "Sets screen rotation speed. Negative reverses it and zero stops it."),
+            ("flow", "Flow speed %", "Moves filaments and ripples. Zero holds them in place."),
+            ("breathe", "Breathing %", "Animates the tube radius and tilt."),
+            ("backdrop", "Backdrop brightness %", "Zero gives a black backdrop. 100 retains the source image brightness."),
+        ), TORUS_RANGES, start=1)
+        ttk.Label(motion, text="Set filament width and density on Appearance and bloom on Lighting.",
+                  wraplength=520).grid(row=5, column=0, columnspan=3, sticky="w", pady=9)
 
     def collage_tabs(self):
         page = self.page("Overlay videos", "Pick a tile to edit. Tiles stack back to front in list order.")
@@ -502,7 +545,7 @@ class CreativePanel(tk.Toplevel):
             self.sync_collage()
         else:
             values = (self.soft_values(look) if self.mode == SOFT_ASCII else
-                      asdict(look.ascii_art if self.mode == ASCII else look.outline_art))
+                      asdict({ASCII: look.ascii_art, TORUS: look.torus, CONTOURS: look.outline_art}[self.mode]))
             for key, variable in self.vars.items():
                 variable.set(values[key] if key in values else getattr(look.graphics, key))
         self.syncing = False
@@ -511,6 +554,7 @@ class CreativePanel(tk.Toplevel):
         self.cancel_pending()
         try:
             values = {key: variable.get() for key, variable in self.vars.items()}
+            look = self.app.current_look()
             if self.mode == COLLAGE:
                 tiles = list(self.collage.tiles)
                 if tiles:
@@ -526,27 +570,24 @@ class CreativePanel(tk.Toplevel):
                 dots = {key[2:]: values.pop(key) for key in tuple(values) if key.startswith("d_")}
                 if dots["backdrop"] == "Glyphs only":
                     dots["backdrop"] = "Dots only"
-                soft = type(self.app.soft_ascii)(**{key: values.pop(key) for key in asdict(self.app.soft_ascii)})
-                graphics = replace(self.app.graphics, **{key: values.pop(key) for key in SOFT_GRAPHICS})
+                soft = replace(look.soft_ascii, **{key: values.pop(key) for key in asdict(look.soft_ascii)})
+                graphics = replace(look.graphics, **{key: values.pop(key) for key in SOFT_GRAPHICS})
                 self.app.apply_creative(dots=DotsSettings(**dots), soft_ascii=soft, graphics=graphics,
-                                        ascii_art=type(self.app.ascii_art)(**values))
+                                        ascii_art=replace(look.ascii_art, **values))
             elif self.mode == ASCII:
-                graphics = replace(self.app.graphics, **{k: values.pop(k) for k in ASCII_FIELDS}).validate()
-                self.app.apply_creative(graphics=graphics, ascii_art=type(self.app.ascii_art)(**values).validate())
+                graphics = replace(look.graphics, **{k: values.pop(k) for k in ASCII_FIELDS})
+                self.app.apply_creative(graphics=graphics, ascii_art=replace(look.ascii_art, **values))
+            elif self.mode == TORUS:
+                self.app.apply_creative(torus=TorusArt(**values))
             else:
-                self.app.apply_creative(outline_art=type(self.app.outline_art)(**values).validate())
+                self.app.apply_creative(outline_art=replace(look.outline_art, **values))
         except (tk.TclError, ValueError) as error:
             self.feedback.set(str(error))
             return False
         self.feedback.set("Preview updated. Save a preset to reuse these settings.")
         return True
 
-    def finish(self):
-        if self.flush():
-            self.close()
-
     def close(self):
         self.cancel_pending()
         self.app.placing_tile = False
-        self.app.creative_panel = None
         self.destroy()

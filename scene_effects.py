@@ -9,12 +9,16 @@ import numpy as np
 
 from ascii_art import render_ascii
 from collage_art import CollageMedia, format_text, render_collage
-from creative_settings import COLLAGE, CONTOURS, SOFT_ASCII
+from creative_settings import COLLAGE, CONTOURS, SOFT_ASCII, TORUS
 from soft_ascii import SoftAsciiRenderer
 from outline_art import render_outline
 from blob_detection import BlobTracker, Region
-from graphic_looks import paint_graphics
+from graphic_looks import (assigned_labels, draw_link, draw_shape, has_custom_typography,
+                           paint_graphics, put_label, visible_label)
 from graphics_settings import ASCII, GRAPHIC_MODES, Graphics
+from nexus_finish import finish_frame
+from nexus_paths import ellipse, keep_path, rectangle, stroke
+from torus_art import render_torus
 
 
 CCTV = "CCTV collage"
@@ -22,7 +26,7 @@ WEB = "Signal web"
 ARCHIVE = "Amber archive"
 THERMAL = "Thermal scan"
 POETIC = "Poetic traces"
-SCENE_MODES = (*GRAPHIC_MODES, CONTOURS, CCTV, COLLAGE, WEB, ARCHIVE, THERMAL, POETIC)
+SCENE_MODES = (*GRAPHIC_MODES, CONTOURS, TORUS, CCTV, COLLAGE, WEB, ARCHIVE, THERMAL, POETIC)
 PHRASES = (
     "A trace of motion", "The light moves on", "Still in view",
     "Where the frame ends", "A moment held", "Between two signals",
@@ -86,7 +90,7 @@ class SceneTracker:
             if self.blobs is None:
                 self.blobs = BlobTracker()
             return [transform_track(region, inverse) for region in
-                    self.blobs.update(gray, self.config, self.limit, self.response)]
+                    self.blobs.update(gray, self.config, self.limit, self.response, image)]
 
         if self.points and self.previous is not None:
             positions = np.float32([point.position for point in self.points]).reshape(-1, 1, 2)
@@ -213,7 +217,7 @@ def linked_pairs(tracks, mode, dimensions):
     return pairs
 
 
-def crop_windows(image, source, tracks, tone, font, unit, anchors):
+def crop_windows(image, source, tracks, tone, font, unit, anchors, finish):
     height, width = image.shape[:2]
     if width < 200 or height < 160:
         return
@@ -244,12 +248,32 @@ def crop_windows(image, source, tracks, tone, font, unit, anchors):
         tile = cv2.convertScaleAbs(tile, alpha=1.2, beta=-8)
         image[y:y+view_h, x:x+view_w] = tile[:, :, None]
         anchor_x = x if px < x else x + view_w - 1
-        cv2.line(image, (px, py), (anchor_x, y), tone, unit, cv2.LINE_AA)
-        cv2.rectangle(image, (x, y), (x + view_w - 1, y + view_h - 1), tone, unit, cv2.LINE_AA)
+        if finish.styled_lines:
+            line_width = finish.pixels(unit)
+            if keep_path(index+431, finish.density):
+                stroke(image, ((px, py), (anchor_x, y)), tone, line_width)
+            if keep_path(index+761, finish.density):
+                rectangle(image, (x, y), (x + view_w - 1, y + view_h - 1), tone, line_width)
+        else:
+            cv2.line(image, (px, py), (anchor_x, y), tone, unit, cv2.LINE_AA)
+            cv2.rectangle(image, (x, y), (x + view_w - 1, y + view_h - 1), tone, unit, cv2.LINE_AA)
         label(image, f"DETAIL / {identity:03d}", (x + 2, y - 5), tone, font, chip=True)
 
 
 def paint_scene(frame, tracks, look, index, fps, crop_ids=None, media=None, soft=None):
+    if look.mode == TORUS and look.opacity:
+        background = cv2.convertScaleAbs(frame, alpha=look.torus.backdrop/100)
+        layer = render_torus(frame, look, index, fps, tracks)
+        image = cv2.add(background, layer)
+        reference = background if look.finish.scope != "Whole frame" else frame
+        lit = finish_frame(image, reference, look.finish)
+        return lit if look.opacity == 100 else cv2.addWeighted(lit, look.opacity/100, frame, 1-look.opacity/100, 0)
+    shapes = [] if look.finish.lighting and look.finish.scope == "Shapes & vectors" else None
+    image = paint_base(frame, tracks, look, index, fps, crop_ids, media, soft, shapes)
+    return finish_frame(image, shapes[0] if shapes else frame, look.finish)
+
+
+def paint_base(frame, tracks, look, index, fps, crop_ids, media, soft, shapes=None):
     if not look.opacity:
         return frame
     if look.mode in GRAPHIC_MODES:
@@ -257,10 +281,16 @@ def paint_scene(frame, tracks, look, index, fps, crop_ids=None, media=None, soft
             ascii_image = (soft if soft is not None else SoftAsciiRenderer(look)).frame(frame)
         else:
             ascii_image = render_ascii(frame, look, index, fps) if look.mode == ASCII else None
+        if shapes is not None and ascii_image is not None:
+            alpha = look.opacity/100
+            shapes.append(ascii_image.copy() if alpha == 1 else cv2.addWeighted(ascii_image, alpha, frame, 1-alpha, 0))
         return paint_graphics(frame, tracks, look, index, fps, ascii_image)
     if look.mode == CONTOURS:
         image = render_outline(frame, look, index, fps)
         alpha = look.opacity / 100
+        if shapes is not None:
+            dim = cv2.convertScaleAbs(frame, alpha=1-look.outline_art.background/100)
+            shapes.append(dim if alpha == 1 else cv2.addWeighted(dim, alpha, frame, 1-alpha, 0))
         return image if alpha == 1 else cv2.addWeighted(image, alpha, frame, 1-alpha, 0)
     height, width = frame.shape[:2]
     unit = max(1, round(min(height, width) / 660))
@@ -270,11 +300,30 @@ def paint_scene(frame, tracks, look, index, fps, crop_ids=None, media=None, soft
     tint = tuple(bytes.fromhex(look.tint[1:])[::-1])
     pale = tuple(int(v * .30 + 178) for v in tint)
     tick = index * look.animation_speed / 100
-    image = grade(frame, mode, int(tick))
-    pairs = linked_pairs(tracks, mode, (width, height)) if look.links else ()
+    art = look.scene_art
+    image = grade(frame, mode, int(tick)) if art.grade else frame.copy()
+    if 0 < art.grade < 100:
+        image = cv2.addWeighted(image, art.grade/100, frame, 1-art.grade/100, 0)
+    font *= art.label_scale/100
+    if shapes is not None:
+        alpha = look.opacity/100
+        shapes.append(image.copy() if alpha == 1 else cv2.addWeighted(image, alpha, frame, 1-alpha, 0))
+    finish = look.finish
+    line_width = finish.pixels(unit)
+    pairs = linked_pairs(tracks, mode, (width, height)) if look.links and art.link_opacity else ()
+    reach = hypot(width, height)*art.link_reach/100
+    link_alpha = art.link_opacity/100
     for left, right in pairs:
+        if not keep_path(tracks[left][0]*179 + tracks[right][0], finish.density):
+            continue
         off = tracks[left][1]
         end = tracks[right][1]
+        if art.link_reach != 100 and np.linalg.norm(end-off) > reach:
+            continue
+        tone = tuple(int(v * (.63 if mode == WEB else .71)) for v in pale)
+        if art.link_style != "Auto":
+            draw_link(image, off, end, tone, art.link_style, unit, int(tick), finish.pixels(0), link_alpha)
+            continue
         if mode == CCTV:
             line = np.stack((off, (end[0], off[1]), end))
         elif mode in (POETIC, ARCHIVE):
@@ -285,7 +334,6 @@ def paint_scene(frame, tracks, look, index, fps, crop_ids=None, media=None, soft
             control = mid + bend
             segments = np.linspace(0, 1, 9)[:, None]
             line = (1-segments)**2 * off + 2*(1-segments)*segments*control + segments**2*end
-        tone = tuple(int(v * (.63 if mode == WEB else .71)) for v in pale)
         if mode == ARCHIVE:
             delta = end - off
             length = max(1, round(np.linalg.norm(delta)))
@@ -293,31 +341,62 @@ def paint_scene(frame, tracks, look, index, fps, crop_ids=None, media=None, soft
             for step in range(offset, length, 13 * unit):
                 a = np.rint(off + delta * (step / length)).astype(int)
                 b = np.rint(off + delta * (min(length, step + 5 * unit) / length)).astype(int)
-                cv2.line(image, tuple(a), tuple(b), pale, unit, cv2.LINE_AA)
+                if finish.width or link_alpha != 1:
+                    stroke(image, (a, b), pale, line_width, link_alpha)
+                else:
+                    cv2.line(image, tuple(a), tuple(b), pale, unit, cv2.LINE_AA)
         else:
-            cv2.polylines(image, [np.rint(line).astype(np.int32)], False, tone, unit, cv2.LINE_AA)
-            if mode in (WEB, CCTV) and tracks[left][0] % 4 == 0:
+            if finish.width or link_alpha != 1:
+                stroke(image, line, tone, line_width, link_alpha)
+            else:
+                cv2.polylines(image, [np.rint(line).astype(np.int32)], False, tone, unit, cv2.LINE_AA)
+            if art.anchor_marks and mode in (WEB, CCTV) and tracks[left][0] % 4 == 0:
                 phase = ((tick * .038) + tracks[left][0] * .17) % 1
                 point = np.rint(off * (1 - phase) + end * phase).astype(int)
                 cv2.circle(image, tuple(point), 2 * unit, tint, -1, cv2.LINE_AA)
 
-    for identity, position, radius, trail, _ in tracks:
+    config = look.graphics
+    text_styles = has_custom_typography(config)
+    strings = assigned_labels(tracks, config)
+    ordered = config.label_source == "Custom" and config.text_order != "Track ID"
+    occupied = []
+    for track in tracks:
+        identity, position, radius, trail, _ = track
         x, y = np.rint(position).astype(int)
-        size = max(4, round(radius * (.55 if mode == WEB else .93)))
+        size = max(4, round(radius * (.55 if mode == WEB else .93) * art.box_scale/100))
         ratio = 0.65 + ((identity * 7) % 6) * .16
         span = max(4, round(size * ratio))
         x1, y1, x2, y2 = x-size, y-span, x+size, y+span
-        if look.trails and mode == WEB and len(trail) > 2:
-            cv2.polylines(image, [np.rint(trail).astype(np.int32)], False, tint, unit, cv2.LINE_AA)
-        if mode in (WEB, CCTV) and identity % 3 != 0:
-            arm = max(3, size // 3)
-            for px, py, sx, sy in ((x1,y1,1,1), (x2,y1,-1,1), (x2,y2,-1,-1), (x1,y2,1,-1)):
-                cv2.line(image, (px, py), (px+arm*sx, py), tint, unit, cv2.LINE_AA)
-                cv2.line(image, (px, py), (px, py+arm*sy), tint, unit, cv2.LINE_AA)
-        else:
-            cv2.rectangle(image, (x1, y1), (x2, y2), tint, unit, cv2.LINE_AA)
-        cv2.circle(image, (x, y), unit + 1, pale, unit, cv2.LINE_AA)
-        if mode == THERMAL:
+        if look.trails and mode == WEB and len(trail) > 2 and keep_path(identity*11+2, finish.density):
+            if finish.width:
+                stroke(image, trail, tint, line_width)
+            else:
+                cv2.polylines(image, [np.rint(trail).astype(np.int32)], False, tint, unit, cv2.LINE_AA)
+        if keep_path(identity*11+3, finish.density):
+            if art.box_shape != "Auto":
+                draw_shape(image, (x, y), (size, span), tint, art.box_shape, line_width, bool(finish.width))
+            elif mode in (WEB, CCTV) and identity % 3 != 0:
+                arm = max(3, size // 3)
+                for px, py, sx, sy in ((x1,y1,1,1), (x2,y1,-1,1), (x2,y2,-1,-1), (x1,y2,1,-1)):
+                    if finish.width:
+                        stroke(image, ((px+arm*sx, py), (px, py), (px, py+arm*sy)), tint, line_width)
+                    else:
+                        cv2.line(image, (px, py), (px+arm*sx, py), tint, unit, cv2.LINE_AA)
+                        cv2.line(image, (px, py), (px, py+arm*sy), tint, unit, cv2.LINE_AA)
+            elif finish.width:
+                rectangle(image, (x1, y1), (x2, y2), tint, line_width)
+            else:
+                cv2.rectangle(image, (x1, y1), (x2, y2), tint, unit, cv2.LINE_AA)
+        if art.anchor_marks and keep_path(identity*11+8, finish.density):
+            if finish.width:
+                ellipse(image, (x, y), (unit+1, unit+1), pale, line_width)
+            else:
+                cv2.circle(image, (x, y), unit + 1, pale, unit, cv2.LINE_AA)
+        if config.label_source == "Custom" and (ordered or strings):
+            text = strings.get(identity, "")
+        elif config.label_source == "Coordinates":
+            text = f"{x} / {y}"
+        elif mode == THERMAL:
             value = frame[y, x].mean() if 0 <= x < width and 0 <= y < height else 0
             text = f"L{value:03.0f}"
         elif mode == POETIC:
@@ -327,9 +406,13 @@ def paint_scene(frame, tracks, look, index, fps, crop_ids=None, media=None, soft
                     if custom else f"OBJECT {identity:03d}")
         else:
             text = f"{identity:03d}/{x:04d}.{y:04d}"
-        if text and look.labels and (mode != WEB or identity % 2 == 0):
-            label(image, text, (x1, y1 - 5), tint, font, chip=mode in (CCTV, ARCHIVE),
-                  italic=mode == POETIC)
+        if text and look.labels:
+            if text_styles and visible_label(track, config):
+                pixels = max(8, min(96, round(font * 29 * config.label_size/100)))
+                point = (x+4, y-pixels) if ordered else (x1, y1-pixels-4)
+                put_label(image, text, config.label_style, pixels, point, tint, occupied, config)
+            elif not text_styles and (mode != WEB or identity % 2 == 0):
+                label(image, text, (x1, y1 - 5), tint, font, chip=mode in (CCTV, ARCHIVE), italic=mode == POETIC)
 
     if custom:
         if media is None:
@@ -343,10 +426,13 @@ def paint_scene(frame, tracks, look, index, fps, crop_ids=None, media=None, soft
     elif mode == CCTV:
         if look.crops:
             crop_windows(image, frame, tracks, tint, font, unit,
-                         crop_ids if crop_ids is not None else [None, None])
+                         crop_ids if crop_ids is not None else [None, None], finish)
         margin = max(6, round(min(height, width) * .026))
-        cv2.rectangle(image, (margin, margin), (width-margin-1, height-margin-1),
-                      pale, unit, cv2.LINE_AA)
+        if finish.styled_lines:
+            if keep_path(633, finish.density):
+                rectangle(image, (margin, margin), (width-margin-1, height-margin-1), pale, line_width)
+        else:
+            cv2.rectangle(image, (margin, margin), (width-margin-1, height-margin-1), pale, unit, cv2.LINE_AA)
         seconds = int(index / fps)
         label(image, "CAM 01 / TRACK", (margin*2, margin*2 + 12), pale, font*1.2)
         label(image, f"{seconds//60:02d}:{seconds%60:02d}  F{index:05d}",

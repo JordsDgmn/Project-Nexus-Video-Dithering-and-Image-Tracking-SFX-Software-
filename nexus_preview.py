@@ -18,6 +18,8 @@ from dots_effect import DOTS, DotsRenderer
 from graphics_settings import needs_scene_tracks
 from preview_proxy import PreviewMedia, ProxyCancelled, ensure_proxy, open_decoder
 from scene_effects import SCENE_MODES, SceneTracker, paint_scene, transform_track
+from nexus_finish import finish_frame
+from subject_layers import SubjectEffects, SubjectLayer, scale_box, tracked_subjects
 from studio_effects import Effect, box_corners, surface_frames
 from track import tracked_frames
 
@@ -51,6 +53,8 @@ class PreviewSpec:
     edge: int = 820
     media: PreviewMedia | None = None
     use_proxy: bool = True
+    fast_tracking: bool = True
+    subjects: tuple[SubjectLayer, ...] = ()
 
 
 class AdaptivePreview:
@@ -149,19 +153,25 @@ class Stream:
         self.track = self.auto and needs_scene_tracks(spec.look)
         self.dots = DotsRenderer(spec.look.dots) if spec.look is not None and spec.look.mode == DOTS else None
         self.manual = (spec.look is not None and self.dots is None
-                       and not self.auto and spec.selection is not None)
+                       and not self.auto and (spec.selection is not None or bool(spec.subjects)))
         self.tracker = self.iterator = self.effect = None
+        self.subject_effects = SubjectEffects(spec.subjects) if spec.subjects else None
         self.original = self.raw = self.region = None
         self.tracks = ()
         self.track_size = None
         self.soft_ascii = None
 
+    def proxy_factors(self):
+        if self.decode_path == self.spec.path or self.spec.media is None:
+            return 1., 1.
+        return (self.capture.get(cv2.CAP_PROP_FRAME_WIDTH) / self.spec.media.width,
+                self.capture.get(cv2.CAP_PROP_FRAME_HEIGHT) / self.spec.media.height)
+
     def mapped_selection(self):
         selection = self.spec.selection
-        if self.decode_path == self.spec.path or self.spec.media is None:
+        fx, fy = self.proxy_factors()
+        if (fx, fy) == (1., 1.):
             return selection
-        fx = self.capture.get(cv2.CAP_PROP_FRAME_WIDTH) / self.spec.media.width
-        fy = self.capture.get(cv2.CAP_PROP_FRAME_HEIGHT) / self.spec.media.height
         if self.spec.planar:
             return tuple((x*fx, y*fy) for x, y in selection)
         x, y, w, h = selection
@@ -178,7 +188,13 @@ class Stream:
             dots = new.mode == DOTS
             if auto != self.auto or dots != (self.dots is not None):
                 return False
-            if (previous.selection, previous.planar) != (spec.selection, spec.planar):
+            if (previous.selection, previous.planar, previous.fast_tracking) != (
+                    spec.selection, spec.planar, spec.fast_tracking):
+                return False
+            if tuple(layer.tracking_key() for layer in previous.subjects) != tuple(
+                    layer.tracking_key() for layer in spec.subjects):
+                return False
+            if not spec.subjects and self.manual and old.subject_tracker != new.subject_tracker:
                 return False
             if self.auto:
                 if new.mode != COLLAGE:
@@ -196,12 +212,18 @@ class Stream:
                 self.track = track
             elif self.dots is not None and old.dots != new.dots:
                 self.dots = DotsRenderer(new.dots)
-            elif self.manual and old != new:
+            elif spec.subjects and (previous.subjects != spec.subjects or previous.edge != spec.edge):
+                self.subject_effects = SubjectEffects(spec.subjects, self.subject_effects, previous.edge == spec.edge)
+            elif self.manual and not spec.subjects and old != new:
+                patch_size = self.effect.patch_size if self.effect is not None and previous.edge == spec.edge else None
                 self.effect = Effect(new)
+                self.effect.patch_size = patch_size
         self.spec = spec
         if self.original is not None and (not self.track or self.tracker is not None):
             if previous.edge != spec.edge:
                 self.raw = preview_size(self.original, spec.edge)
+                if self.effect is not None:
+                    self.effect.patch_size = None
         self.last = None
         return True
 
@@ -222,7 +244,10 @@ class Stream:
                                self.tracker.crop_ids if self.track and self.tracker is not None else None,
                                self.media, self.soft_ascii)
         if self.dots is not None:
-            return self.dots.frame(frame)
+            return finish_frame(self.dots.frame(frame), frame, self.spec.look.finish)
+        if self.subject_effects is not None:
+            factors = np.float32((frame.shape[1]/self.original.shape[1], frame.shape[0]/self.original.shape[0]))
+            return self.subject_effects.apply(frame.copy(), self.region, factors)
         if self.manual:
             quad = None
             if self.region is not None:
@@ -258,12 +283,19 @@ class Stream:
             self.tracker = SceneTracker(self.spec.look.detail, self.spec.look)
         elif self.manual and (self.iterator is None or target < self.index):
             seek = 0
-            self.effect = Effect(self.spec.look)
-            selection = self.mapped_selection()
-            if self.spec.planar:
-                self.iterator = surface_frames(self.capture, selection)
+            edge = 640 if self.spec.fast_tracking else 960
+            if self.spec.subjects:
+                factors = self.proxy_factors()
+                layers = tuple(SubjectLayer(layer.look, scale_box(layer.box, factors)) for layer in self.spec.subjects)
+                self.iterator = tracked_subjects(self.capture, layers, edge, self.spec.fast_tracking)
             else:
-                self.iterator = tracked_frames(self.capture, selection, max_tracking_edge=960)
+                self.effect = Effect(self.spec.look)
+                selection = self.mapped_selection()
+                if self.spec.planar:
+                    self.iterator = surface_frames(self.capture, selection, edge)
+                else:
+                    self.iterator = tracked_frames(self.capture, selection, edge,
+                                                   engine=self.spec.look.subject_tracker, fast=self.spec.fast_tracking)
         elif not (self.track or self.manual) and (target < self.index or target > self.index+6):
             seek = target
         if seek is not None and not (seek == 0 and self.index == -1):

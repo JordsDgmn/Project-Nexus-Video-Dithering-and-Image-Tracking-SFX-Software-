@@ -8,10 +8,15 @@ import re
 import cv2
 import numpy as np
 
-from creative_settings import COLLAGE, CONTOURS, SOFT_ASCII, AsciiArt, CollageArt, OutlineArt, SoftAscii, read_collage
-from dither import BAYER
-from dots_effect import DOTS, DotsSettings
+from creative_settings import (
+    COLLAGE, CONTOURS, SOFT_ASCII, TORUS, AsciiArt, CollageArt, FinishArt, OutlineArt, SoftAscii, SubjectMotion, TorusArt, read_collage,
+)
+from look_art import DitherArt, PatchArt, SceneArt
+from tracked_dither import TrackedDither
+from dots_effect import DOTS, DotsSettings, blend
 from graphics_settings import ASCII, CLEAN, NETWORK, VECTORS, WORDS, Graphics
+from nexus_finish import finish_frame
+from nexus_paths import keep_path, stroke
 from scene_effects import ARCHIVE, CCTV, POETIC, SCENE_MODES, THERMAL, WEB
 
 
@@ -50,6 +55,13 @@ class Look:
     soft_ascii: SoftAscii = field(default_factory=SoftAscii)
     outline_art: OutlineArt = field(default_factory=OutlineArt)
     collage_art: CollageArt = field(default_factory=CollageArt)
+    finish: FinishArt = field(default_factory=FinishArt)
+    torus: TorusArt = field(default_factory=TorusArt)
+    dither_art: DitherArt = field(default_factory=DitherArt)
+    patch_art: PatchArt = field(default_factory=PatchArt)
+    scene_art: SceneArt = field(default_factory=SceneArt)
+    subject_tracker: str = "CSRT"
+    subject_motion: SubjectMotion = field(default_factory=SubjectMotion)
 
     def validate(self):
         if self.mode not in MODES or self.quality not in QUALITY:
@@ -60,6 +72,8 @@ class Look:
             raise ValueError("Detail size must be an integer from 2 to 24.")
         if not isinstance(self.tint, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", self.tint):
             raise ValueError("Choose a six-digit tint color.")
+        if self.subject_tracker not in ("CSRT", "KCF"):
+            raise ValueError("Choose CSRT or KCF for subject tracking.")
         if not isinstance(self.artwork, str):
             raise ValueError("Invalid overlay image path.")
         for key, low, high in (
@@ -79,7 +93,9 @@ class Look:
             raise ValueError("Invalid tracking graphics settings.")
         self.graphics.validate()
         for value, kind in ((self.ascii_art, AsciiArt), (self.soft_ascii, SoftAscii),
-                            (self.outline_art, OutlineArt), (self.collage_art, CollageArt)):
+                            (self.outline_art, OutlineArt), (self.collage_art, CollageArt),
+                            (self.finish, FinishArt), (self.torus, TorusArt), (self.dither_art, DitherArt),
+                            (self.patch_art, PatchArt), (self.scene_art, SceneArt), (self.subject_motion, SubjectMotion)):
             if not isinstance(value, kind):
                 raise ValueError("Invalid creative look settings.")
             value.validate()
@@ -102,6 +118,8 @@ SCENE_LOOKS = {
                 graphics=Graphics(marks="None"), ascii_art=AsciiArt(algorithm="Bayer 4×4")),
     SOFT_ASCII: Look(SOFT_ASCII, 100, 8, "#9CF9CE", min_boxes=0, links=False, labels=False,
                      graphics=Graphics(marks="None"), ascii_art=AsciiArt(algorithm="Off")),
+    TORUS: Look(TORUS, tint="#83F5DC", min_boxes=0, links=False, labels=False,
+                finish=FinishArt(glow=64, glow_threshold=18, glow_radius=8)),
     CONTOURS: Look(CONTOURS, 100, 8, "#A3F7E9", min_boxes=0, links=False, labels=False),
     COLLAGE: Look(COLLAGE, 100, 9, "#B8CFED", max_boxes=27),
     CCTV: Look(CCTV, 100, 9, "#B8CFED", max_boxes=27),
@@ -117,6 +135,10 @@ PRESETS = {
     "Soft ASCII · Bright halftone": replace(SCENE_LOOKS[SOFT_ASCII], dots=DotsSettings(
         size=13, hide_shadows=87, brightness=57, contrast=100)),
     **SCENE_LOOKS,
+    "Torus · Ember ribbons": replace(SCENE_LOOKS[TORUS], torus=TorusArt(
+        palette="Ember", seed=411, twist=-2, groups=5, lobes=5, deform=58, strands=52, backdrop=0)),
+    "Torus · Ice halo": replace(SCENE_LOOKS[TORUS], torus=TorusArt(
+        palette="Ice", seed=915, twist=0, layout="Even", tilt=23, tube=25, strands=38, backdrop=0)),
     "Pulsing network": Look(NETWORK, 86, 9, "#BEEFF4", min_boxes=4, max_boxes=27,
                             graphics=Graphics(marks="None", line_style="Curved", path_motion="Pulse",
                                               vector_width=54, vertices=10, link_density=3, link_range=45)),
@@ -124,13 +146,15 @@ PRESETS = {
                               graphics=Graphics(marks="None", vector_gain=175, vector_width=48,
                                                 path_motion="Sway", branches=3, vertices=10)),
     "Signal sweeps": Look(NETWORK, 94, 9, "#FFDC9F", min_boxes=4, max_boxes=29,
-                          graphics=Graphics(marks="Corners", path_motion="Traveling dash", vertices=14,
+                          graphics=Graphics(marks="Boxes", shape="Corners", path_motion="Traveling dash", vertices=14,
                                             vector_width=58, branches=1, link_density=2, link_range=40)),
     "Motion blobs": Look(CLEAN, 95, 6, "#E9FFF4", min_boxes=0, max_boxes=18, links=False,
                           graphics=Graphics(detector="Motion blobs", threshold=13, interval=3,
                                             min_size=2, marks="Boxes", box_scale=115)),
     "Tracking guide": Look(),
     "Mint halftone": Look(DITHER, 92, 4, "#8AFFCA"),
+    "Duotone newsprint": Look(DITHER, 90, 6, dither_art=DitherArt(
+        screen="Clustered dots", cell=2, levels=3, color="Duotone", dark_color="#241634", light_color="#FDE9AE")),
     "Amber signal": Look(SIGNAL, 83, 12, "#FFC05C"),
     "Violet mosaic": Look(MOSAIC, 85, 12, "#C99AFF"),
 }
@@ -154,7 +178,9 @@ def decode_preset_look(data):
             if not isinstance(fields["graphics"], dict):
                 raise ValueError("Invalid tracking graphics settings.")
             fields["graphics"] = Graphics(**fields["graphics"])
-        for key, kind in (("ascii_art", AsciiArt), ("soft_ascii", SoftAscii), ("outline_art", OutlineArt)):
+        for key, kind in (("ascii_art", AsciiArt), ("soft_ascii", SoftAscii), ("outline_art", OutlineArt),
+                          ("finish", FinishArt), ("torus", TorusArt), ("dither_art", DitherArt),
+                          ("patch_art", PatchArt), ("scene_art", SceneArt), ("subject_motion", SubjectMotion)):
             if key in fields:
                 if not isinstance(fields[key], dict):
                     raise ValueError("Invalid creative look settings.")
@@ -205,13 +231,14 @@ def valid_quad(quad):
             and cv2.isContourConvex(quad) and cv2.contourArea(quad, oriented=True) >= 25)
 
 
-def surface_frames(capture, corners):
+def surface_frames(capture, corners, max_tracking_edge=960):
     """Track a planar patch using optical flow and a robust perspective fit."""
     ok, frame = capture.read()
     if not ok:
         raise ValueError("Could not decode the first video frame.")
     height, width = frame.shape[:2]
-    scale = min(1., 960 / max(height, width))
+    distances = np.linalg.norm(np.float32(corners) - np.roll(corners, 1, axis=0), axis=1)
+    scale = min(1., max(max_tracking_edge / max(height, width), 42 / max(1., distances.min())))
     size = (max(1, round(width * scale)), max(1, round(height * scale)))
     factors = np.float32((size[0] / width, size[1] / height))
     origin = np.float32(corners) * factors
@@ -281,18 +308,45 @@ class Effect:
         self.tint = np.frombuffer(bytes.fromhex(look.tint[1:])[::-1], dtype=np.uint8)
         self.art = None
         self.patch_size = None
+        self.dither = TrackedDither(look.dither_art, look.detail, self.tint) if look.mode == DITHER else None
         if look.mode == ARTWORK:
             art = load_artwork(look.artwork)
             scale = min(1., 1440 / max(art.shape[:2]))
             pixels = art.astype(np.float32) / 255
-            pixels[:, :, :3] *= pixels[:, :, 3:4]
+            if look.patch_art.art_mirror:
+                pixels = cv2.flip(pixels, 1)
+            if look.patch_art.art_blend == "Normal":
+                pixels[:, :, :3] *= pixels[:, :, 3:4]
             self.art = cv2.resize(pixels, None, fx=scale, fy=scale,
                                   interpolation=cv2.INTER_AREA) if scale < 1 else pixels
 
     def apply(self, frame, quad, planar):
+        settings = self.look.finish
+        if not settings.lighting:
+            self.paint(frame, quad, planar)
+        elif settings.scope == "Whole frame":
+            self.paint(frame, quad, planar)
+            frame[:] = finish_frame(frame, frame, settings)
+        elif quad is None or not self.look.opacity:
+            self.paint(frame, quad, planar)
+        else:
+            # Only the tracked patch and its halo need a reference copy.
+            height, width = frame.shape[:2]
+            short = min(height, width)
+            x, y, w, h = cv2.boundingRect(quad)
+            margin = max(14, round(3 * settings.glow_radius * short / 540))
+            left, top = max(0, x-margin), max(0, y-margin)
+            right, bottom = min(width, x+w+margin), min(height, y+h+margin)
+            if right > left and bottom > top:
+                roi = frame[top:bottom, left:right]
+                source = roi.copy()
+                self.paint(roi, quad-np.float32((left, top)), planar)
+                roi[:] = finish_frame(roi, source, settings, frame_short=short)
+
+    def paint(self, frame, quad, planar):
         mode = self.look.mode
         if quad is None:
-            if mode == OUTLINE:
+            if mode == OUTLINE and self.look.patch_art.lost_notice:
                 cv2.putText(frame, "TARGET LOST", (8, 24), cv2.FONT_HERSHEY_SIMPLEX,
                             .6, (55, 85, 255), 2, cv2.LINE_AA)
             return
@@ -308,6 +362,27 @@ class Effect:
         pixels = np.rint(local).astype(np.int32)
         opacity = self.look.opacity / 100
         detail = self.look.detail
+        finish = self.look.finish
+        if mode == OUTLINE and (finish.styled_lines or self.look.patch_art.outline_shape != "Continuous"):
+            width = finish.pixels(max(1, detail // 3))
+            tint = tuple(map(int, self.tint))
+            shape = self.look.patch_art.outline_shape
+            if finish.density == 100 and shape == "Continuous":
+                stroke(frame, quad, tint, width, opacity, closed=True)
+            else:
+                for edge in range(4):
+                    if keep_path(edge + 17, finish.density):
+                        start, end = quad[edge], quad[(edge + 1) % 4]
+                        delta = end-start
+                        if shape == "Corner brackets":
+                            stroke(frame, (start, start+delta*.24), tint, width, opacity)
+                            stroke(frame, (end-delta*.24, end), tint, width, opacity)
+                        elif shape == "Dashed":
+                            for t in np.arange(0, 1, .16):
+                                stroke(frame, (start+delta*t, start+delta*min(1., t+.08)), tint, width, opacity)
+                        else:
+                            stroke(frame, (start, end), tint, width, opacity)
+            return
         if mode == OUTLINE and opacity == 1:
             cv2.polylines(region, [pixels], True, tuple(map(int, self.tint)),
                           max(1, detail // 3), cv2.LINE_AA)
@@ -322,10 +397,20 @@ class Effect:
         if mode == ARTWORK:
             art_h, art_w = self.art.shape[:2]
             source = box_corners((0, 0, art_w - 1, art_h - 1))
+            options = self.look.patch_art
             transform = cv2.getPerspectiveTransform(source, local)
+            if (options.art_scale, options.art_rotation, options.art_x, options.art_y) != (100, 0, 0, 0):
+                affine = cv2.getRotationMatrix2D(((art_w-1)/2, (art_h-1)/2), -options.art_rotation,
+                                                 options.art_scale/100)
+                affine[:, 2] += (art_w*options.art_x/100, art_h*options.art_y/100)
+                transform = transform @ np.vstack((affine, (0., 0., 1.)))
             warped = cv2.warpPerspective(self.art, transform, (right - left, bottom - top))
             alpha = warped[:, :, 3:4] * opacity
-            region[:] = np.clip(warped[:, :, :3] * (opacity * 255) + region * (1 - alpha), 0, 255)
+            if options.art_blend == "Normal":
+                region[:] = np.clip(warped[:, :, :3] * (opacity * 255) + region * (1 - alpha), 0, 255)
+            else:
+                mixed = blend(region, np.uint8(np.rint(warped[:, :, :3]*255)), options.art_blend)
+                region[:] = np.uint8(np.rint(region + (mixed.astype(np.float32)-region)*alpha))
             return
 
         # Rectify only the selected patch for perspective-stable texture coordinates.
@@ -341,10 +426,11 @@ class Effect:
             patch = cv2.warpPerspective(region, forward, (patch_w, patch_h),
                                         borderMode=cv2.BORDER_REPLICATE)
         else:
-            patch = region
+            patch = region.copy() if mode == SIGNAL and finish.styled_lines else region
         styled = self.texture(patch)
-        if planar:
-            styled = cv2.warpPerspective(styled, cv2.getPerspectiveTransform(rectangle, local),
+        inverse = cv2.getPerspectiveTransform(rectangle, local) if planar else None
+        if inverse is not None:
+            styled = cv2.warpPerspective(styled, inverse,
                                           (right - left, bottom - top))
             mask = np.zeros(region.shape[:2], dtype=np.uint8)
             cv2.fillConvexPoly(mask, pixels, 255)
@@ -352,28 +438,65 @@ class Effect:
             cv2.copyTo(mixed, mask, region)
         else:
             cv2.addWeighted(styled, opacity, region, 1 - opacity, 0, dst=region)
+        if mode == SIGNAL and finish.styled_lines and finish.density:
+            self.signal_paths(region, patch, inverse, opacity)
+
+    def signal_paths(self, region, patch, inverse, opacity):
+        finish = self.look.finish
+        height, width = patch.shape[:2]
+        detail = self.look.detail
+        line_width = finish.pixels(1)
+
+        def draw(points, color):
+            points = np.asarray(points, dtype=np.float32)
+            if inverse is not None:
+                points = cv2.perspectiveTransform(points[None], inverse)[0]
+            stroke(region, points, color, line_width, opacity)
+
+        soft = cv2.GaussianBlur(cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY), (3, 3), 0)
+        options = self.look.patch_art
+        edges, _ = cv2.findContours(cv2.Canny(soft, options.edge_threshold, round(options.edge_threshold*100/35)),
+                                    cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+        for i, edge in enumerate(edges):
+            if options.edge_strength and len(edge) > 2 and keep_path(i + 400, finish.density):
+                draw(edge[:, 0], tuple(round(int(c)*options.edge_strength/100) for c in self.tint))
+        for i, y in enumerate(range(0, height, detail)):
+            if options.horizontal and options.grid_strength and keep_path(i + 20, finish.density):
+                draw(((0, y), (width-1, y)), tuple(int(c * .0037 * options.grid_strength) for c in self.tint))
+        for i, x in enumerate(range(0, width, detail)):
+            if options.vertical and options.grid_strength and keep_path(i + 181, finish.density):
+                draw(((x, 0), (x, height-1)), tuple(int(c * .0028 * options.grid_strength) for c in self.tint))
 
     def texture(self, patch):
         height, width = patch.shape[:2]
         detail = self.look.detail
+        options = self.look.patch_art
+        if self.dither is not None:
+            return self.dither.frame(patch)
         if self.look.mode == MOSAIC:
-            small = cv2.resize(patch, (max(1, width // detail), max(1, height // detail)),
-                               interpolation=cv2.INTER_AREA)
+            sampler = {"Area average": cv2.INTER_AREA, "Nearest pixel": cv2.INTER_NEAREST, "Smooth": cv2.INTER_CUBIC}
+            small = cv2.resize(patch, (max(1, round(width*100/(detail*options.pixel_aspect))) if options.pixel_aspect != 100
+                                       else max(1, width // detail), max(1, height // detail)),
+                               interpolation=sampler[options.sampler])
             tiled = cv2.resize(small, (width, height), interpolation=cv2.INTER_NEAREST)
+            if not options.tint_mix:
+                return tiled
             color = np.broadcast_to(self.tint, tiled.shape).copy()
-            return cv2.addWeighted(tiled, .84, color, .16, 0)
-
+            tint_mix = options.tint_mix/100
+            return cv2.addWeighted(tiled, 1-tint_mix, color, tint_mix, 0)
         gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
-        if self.look.mode == DITHER:
-            spacing = max(1, detail // 2)
-            rows = (np.arange(height) // spacing) % 4
-            cols = (np.arange(width) // spacing) % 4
-            level = np.where(gray > BAYER[rows[:, None], cols], 255, 22).astype(np.uint8)
+        if self.look.finish.styled_lines:
+            level = gray // 3
+            if options.scanlines:
+                level[2::4] //= 2
         else:
             soft = cv2.GaussianBlur(gray, (3, 3), 0)
-            edges = cv2.Canny(soft, 35, 100)
-            level = np.maximum(gray // 3, edges)
-            level[::detail, :] = np.maximum(level[::detail, :], 95)
-            level[:, ::detail] = np.maximum(level[:, ::detail], 72)
-            level[2::4] //= 2
+            edges = cv2.Canny(soft, options.edge_threshold, round(options.edge_threshold * 100/35))
+            level = np.maximum(gray // 3, cv2.convertScaleAbs(edges, alpha=options.edge_strength/100))
+            if options.horizontal:
+                level[::detail, :] = np.maximum(level[::detail, :], round(95 * options.grid_strength/100))
+            if options.vertical:
+                level[:, ::detail] = np.maximum(level[:, ::detail], round(72 * options.grid_strength/100))
+            if options.scanlines:
+                level[2::4] //= 2
         return ((level[:, :, None].astype(np.uint16) * self.tint) // 255).astype(np.uint8)

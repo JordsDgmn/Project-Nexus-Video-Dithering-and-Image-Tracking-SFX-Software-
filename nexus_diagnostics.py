@@ -193,8 +193,6 @@ class DiagnosticsWindow(tk.Toplevel):
                     row=2, column=0, columnspan=2, sticky="w", padx=7, pady=6)
         controls = ttk.Frame(self, padding=(8, 3))
         controls.pack(fill="x")
-        ttk.Checkbutton(controls, text="Use preview copies", variable=app.use_preview_proxy,
-                        command=app.restart_preview).pack(side="left", padx=(0, 10))
         ttk.Checkbutton(controls, text="Sample GPU", variable=self.sample_gpu).pack(side="left")
         ttk.Button(controls, text="Open logs", command=self.open_logs).pack(side="right")
         ttk.Button(controls, text="Save report…", command=self.save_report).pack(side="right", padx=5)

@@ -8,6 +8,7 @@ import sys
 from tempfile import NamedTemporaryFile
 
 from dots_effect import DOTS, DotsSettings
+from subject_layers import MAX_SUBJECTS
 from nexus_preview import PREVIEW_QUALITY
 from studio_effects import AUTO, FULL_FRAME_MODES, SUBJECT, SURFACE, Look, decode_preset_look
 
@@ -25,6 +26,8 @@ class NexusPreset:
     target: str = AUTO
     preview: str = "Auto"
     loop: bool = True
+    subject_layers: tuple[Look, ...] = ()
+    active_layer: int = 0
 
     def validate(self):
         self.look.validate()
@@ -35,6 +38,14 @@ class NexusPreset:
             raise ValueError("The preset has an unknown preview quality.")
         if type(self.loop) is not bool:
             raise ValueError("The preset has an invalid preview loop setting.")
+        if (len(self.subject_layers) > MAX_SUBJECTS or type(self.active_layer) is not int
+                or not 0 <= self.active_layer < max(1, len(self.subject_layers))):
+            raise ValueError("The preset has invalid subject layers.")
+        if self.subject_layers:
+            if self.target != SUBJECT or any(look.mode in FULL_FRAME_MODES for look in self.subject_layers):
+                raise ValueError("Subject layer looks require the Subject box target.")
+            for look in self.subject_layers:
+                look.validate()
         return self
 
 
@@ -64,8 +75,13 @@ def load_settings(path):
     with path.open(encoding="utf-8-sig") as stream:
         data = json.load(stream)
     look = decode_preset_look(data)
+    stored = data.get("subject_layers", [])
+    if not isinstance(stored, list) or len(stored) > MAX_SUBJECTS:
+        raise ValueError("The preset has invalid subject layers.")
+    layers = tuple(decode_preset_look({"version": 1, "look": item}) for item in stored)
     return NexusPreset(look, data.get("target", default_target(look)),
-                       data.get("preview", "Auto"), data.get("loop", True)).validate()
+                       data.get("preview", "Auto"), data.get("loop", True), layers,
+                       data.get("active_layer", 0)).validate()
 
 
 def save_settings(path, settings, *, replace=False):

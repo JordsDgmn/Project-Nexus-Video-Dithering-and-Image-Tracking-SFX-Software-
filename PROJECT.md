@@ -10,38 +10,74 @@ Project Nexus is a Windows desktop app for image and object tracking in local vi
 
 ### Live Studio build
 
-Open `.nexus-runtime/release/Project Nexus Live Studio v5.exe` and use **Save preset…** or **Load preset…** below the preview. The preset folder starts with **softdots-bright-halftone**, using all four Soft Dots tabs from the supplied screenshots. Presets store the look, style settings, tracking mode, output size, and preview quality. The source video, timeline position, and per-clip tracking selection are picked for each job. Image overlay presets reference the image file.
+Open `.nexus-runtime/release/Project Nexus Live Studio v9.exe` and use **Save preset…** or **Load preset…** below the preview. The preset folder starts with **softdots-bright-halftone**, using all four Soft Dots tabs from the supplied screenshots. Presets store the look, style settings, tracking mode, output size, and preview quality. The source video, timeline position, and per-clip tracking selection are picked for each job. Image overlay presets reference the image file.
 
 Nexus offers to save changes before replacing an edited style. **Cancel** keeps the current look and settings. Soft Dots and tracking controls refresh the current frame and also work during **Play preview**. **Preview quality** offers Auto, Performance, Balanced, and High. Auto adapts the working resolution during playback. The size under **Advanced → Presets & export** controls the exported video separately.
 
 Live Studio v2 exports 8-bit H.264 MP4 with a bundled offline FFmpeg encoder. It verifies the dimensions, rate, frame count, and first and last frames before publishing. The export summary reports tracking gaps separately from the number of video frames. [DaVinci Resolve 20 codec support](https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_Supported_Codec_List.pdf)
 
-### Soft ASCII in Live Studio v5
+### Live controls
 
-Select **Soft ASCII** for source-colored glyphs over the Soft Dots backdrop. To copy an existing look, load any Soft Dots preset and click **Dots settings → Use ASCII glyphs**. **Soft ASCII · Bright halftone** is also available in the preset menu.
+**Live controls** opens a single window for the current look. **Appearance** holds effect opacity, tint, animation speed, and applicable line or pattern settings. Look-specific tabs appear as needed, including Soft Dots, ASCII, Outline, CCTV Studio, and Torus settings. **Advanced** holds tracking and detector setup, layer switches, preset selection, and export size.
+
+### Subject layers and tracked torus
+
+Choose a region look such as **Ordered dither** or **Pixel mosaic**. Draw a box on frame one, then use **+ Add layer** to add up to five subjects. Select a layer to change its look and Live controls. **Select region** brings back the numbered boxes for adjustment. Presets save each layer’s look and tracking settings. Draw new boxes when opening another clip. A multi-layer export includes a layer column in its tracking CSV.
+
+**Detector settings…** on each subject layer has search range, a maximum travel per frame, movement smoothing, match strength for recovery, and how long to hold a box after losing the subject. Lower travel to reject jumps. Increase search range or travel for quick motion. Preview and export share the motion settings.
+
+**Organic torus → Torus settings → Tracking** binds the ring to video points. Adjust the center follow, filament pull, and visible tethers. Choose **Free ring** for procedural motion without a video anchor.
+
+Turn glow on or off in **Live controls → Lighting**. **Shapes & vectors** uses drawn overlays as the source. **Effect only** also includes other pixels changed by the look. **Whole frame** includes the footage.
+
+In **Live controls → Text → Content & order**, choose how pasted text is split and whether snippets read down the frame, up the frame, or stay assigned to track IDs. Reading order updates as points pass each other. **Typography** controls the typeface, weight, spacing, case, alignment, size, opacity, and color.
+
+### Ordered dither and detectors
+
+Choose **Ordered dither → Live controls → Dither** for screen type, cell size, tone levels, contrast, brightness, and palettes. **Pixels**, **Signal**, **Tracking outline**, and **Overlay** offer dedicated controls for region effects. The automatic CCTV, thermal, archive, poetic, and signal looks have **Scene style** controls. Save changes with **Save preset…**.
+
+For a tracked effect, draw a box around the subject on frame one, then play the preview. **Select region** returns to frame one. For a planar surface, select **Surface corners** under **Advanced → Tracking** and click four corners clockwise from top left. The guide below the preview gives the next instruction.
+
+**Live controls → Detector** and **Advanced → Tracking** open the same settings window. Automatic scene looks can follow features, motion or brightness blobs, colored areas, faces, eyes, smiles, cat faces, people, hands, or feet. Hands use palm detection. Feet require visible parts of a full-body pose. **Foliage (color estimate)** follows green and yellow-green areas. Color regions include RGB and CMYK-like hue bands and custom hue tolerance.
+
+The hand and pose detectors use the bundled Apache-2.0 OpenCV Zoo models and run locally. [OpenCV Zoo models](https://github.com/opencv/opencv_zoo)
+
+**Advanced → Preview** has the performance light, optional delivered FPS, preview copies, and a faster region tracking preview. The faster option lowers tracking work while you preview a box or surface. Disable it when checking exact placement before export. Frame catch-up applies to automatic or untracked playback.
+
+### Lines, glow, and Organic torus
+
+Open **Live controls → Appearance** to set line width in pixels and density across the rendered looks. **Auto** keeps each look's original width. **1.00** is one output pixel. Fractional values reduce the stroke coverage. Density removes a subset of rendered paths while tracking continues.
+
+Under **Live controls → Lighting**, set **Luminance** to brighten or darken the result and **Glow** to add a halo around highlights. **Radius** spreads the halo and **Threshold** sets how bright a pixel must be to emit one. **Effect only** follows pixels changed by the look, and **Whole frame** includes the source image.
+
+Select **Organic torus** and open **Live controls → Torus settings** to adjust the ring's shape, seeded filament bundles, scatter, motion, and colors. Set **Backdrop brightness** to zero for black. Save these controls together with the look using **Save preset…**.
+
+### Soft ASCII
+
+Select **Soft ASCII** for source-colored glyphs over the Soft Dots backdrop. To copy an existing look, load any Soft Dots preset and click **Live controls → Soft Dots → Use ASCII glyphs**. **Soft ASCII · Bright halftone** is also available in the preset menu.
 
 **Soft ASCII settings** separates grid spacing from glyph size and stretch. **Tone** controls the adjusted brightness at which glyphs appear and reach full strength. **Tone bands** filters the original shadows, mids, highlights, or a custom band. Use fixed glyphs or a tone ramp with optional dithering, and set the glyph color, blend, backdrop, and finishing grade independently. Saved presets include these controls.
 
 ### Preview and diagnostics in Live Studio v4
 
-Nexus prepares and reuses a smaller local playback copy for high-resolution clips. The first preparation shows progress. **Preview quality** controls the effects preview. The export continues to use the original footage and selected export size. For small manually selected targets, Nexus uses the source to preserve detail. **Inspector → Use preview copies** lets you compare either decoder path.
+Nexus prepares and reuses a smaller local playback copy for high-resolution clips. The first preparation shows progress. **Preview quality** controls the effects preview. The export continues to use the original footage and selected export size. For small manually selected targets, Nexus uses the source to preserve detail. **Advanced → Preview → Use preview copies** lets you compare either decoder path.
 
 **Inspector → Performance** shows the current activity, decoder path, stage timings, recent latency, skips, seeks, and buffering totals. GPU polling runs only when requested. **Events** keeps recent warnings and errors, and **Save report…** includes frame and stage timings plus event context. Important events are saved in the project-local logs folder. Use **Restart preview** to restart the decoder at the current position.
 
 ### Creative tools in Live Studio v3
 
 - **Loop** sits below **Original** and is on by default. It repeats the source preview and exported-video playback.
-- **Live controls → Line motion** adjusts vector and link width, including fractional strokes, vertices, branches, and animation. Pulse, Stretch, Sway, Glitch, and Traveling dash are available. **Advanced → Presets & export** includes Pulsing network, Branching vectors, and Signal sweeps.
+- **Live controls → Line motion** adjusts vertices, branches, and animation. Set fractional line widths on **Appearance**. Pulse, Stretch, Sway, Glitch, and Traveling dash are available. **Advanced → Presets & export** includes Pulsing network, Branching vectors, and Signal sweeps.
 - **CCTV Studio** is an editable version of CCTV collage. Under Overlay videos, add or duplicate up to eight tiles, set their order and blend, and click **Place on preview** to position one on the preview. Tiles can follow a track, repeat the current source, or use another local video. **Text & HUD** edits four captions and the track text. Tokens `{id}`, `{time}`, `{frame}`, and `{count}` supply live data where relevant.
-- **ASCII studio…** offers ordered screens, error diffusion, image sampling modes, tone masking, glyph sets and sorting, custom gradient stops, and matrix-style motion.
-- **Outline settings…** covers detection, depth selection, and rendering. Depth uses focus, scale, composition, or vertical perspective cues from the image. Narrow **Depth range** to isolate a band. The estimate depends on the shot. Outline detection exports video without a tracking CSV.
+- **Live controls → ASCII studio** offers ordered screens, error diffusion, image sampling modes, tone masking, glyph sets and sorting, custom gradient stops, and matrix-style motion.
+- **Live controls → Outline settings** covers detection, depth selection, and rendering. Depth uses focus, scale, composition, or vertical perspective cues from the image. Narrow **Depth range** to isolate a band. The estimate depends on the shot. Outline detection exports video without a tracking CSV.
 - Hover over or focus a control in the look panels for its explanation. **Save preset…** includes the new controls. External tile videos remain linked by path.
 
 ### Tracking Lab build
 
 Open `Project Nexus Tracking Lab.exe` for **Clean blobs**, **Line network**, **Motion vectors**, **Word scatter**, and **ASCII texture**. The first four draw graphics over the original footage. Soft Dots and the earlier looks remain in the Look menu. The new build starts with Clean blobs.
 
-**Live controls** groups detection, marks and links, text, and ASCII. Adjust the detector, threshold, detection interval, target count, and spacing while playing or paused. Contour-based detectors offer motion, bright, and dark blobs, with area filtering. Features use a relative corner-strength threshold. Mark and link styling updates without reseeding the active track. Detection changes can re-seed IDs.
+**Advanced → Tracking → Detector settings…** groups the detector, threshold, detection interval, target count, and spacing. These settings update while playing or paused. Contour-based detectors offer motion, bright, and dark blobs, with area filtering. Features use a relative corner-strength threshold. Mark and link styling updates without reseeding the active track. Detection changes can re-seed IDs.
 
 Paste any text under **Text** and split it into lines, words, or phrases. Labels are assigned by track ID and skip overlaps. Control format, font, color, density, and whether each mark is a shape, text, both, or neither. **ASCII texture** provides a custom glyph ramp, size, color, backdrop, and optional ordered dithering. ASCII without tracking marks exports just the MP4. Visual controls and pasted text are saved with Nexus presets.
 
@@ -51,13 +87,13 @@ All four detectors and five new looks were tested separately. The 540×960 synth
 
 `Project Nexus Soft Dots.exe` opens with **Soft Dots**, a full-frame halftone based on the supplied clip and screenshot settings. It uses a stable grid of source-colored, brightness-sized circles over a blurred image. At 2560 × 1440 the supplied export measured 13.21 px horizontally and 21.96 px vertically. The Nexus preset measured 13.19 px and 22.02 px on a clean swatch at that size.
 
-The **Dots settings** window groups dot size, blend, opacity, coverage and grid, backdrop mode and softness, tone and final blur, and color and tint. **Reset to reference** restores the visible settings from the screenshots. **Presets & export** can save variations. The demo and reusable preset are in `.nexus-runtime/dots-demo`.
+The **Soft Dots** tab in **Live controls** groups dot size, blend, opacity, coverage and grid, backdrop mode and softness, tone and final blur, and color and tint. **Reset to reference** restores the visible settings from the screenshots. **Presets & export** can save variations. The demo and reusable preset are in `.nexus-runtime/dots-demo`.
 
 The effect applies directly to any supported clip and produces a silent MP4. **Dots only** composites over black for MP4. The pre-effect version of the supplied video was unavailable, so the measured grid and visible settings were matched independently. The reference is an output from [ASCII Magic’s Dots style](https://www.ascii-magic.com/docs/styles).
 
 ### Timeline and Inspector build
 
-- **Advanced → Tracking & motion** controls automatic tracking response, animation speed, and the box range. The minimum is a search target based on available picture detail. The maximum is a firm cap. Setting animation speed to zero freezes the time-driven graphics while tracking continues. **Layers** holds scene switches and styling. **Presets & export** holds saved looks and output sizes.
+- **Advanced → Tracking → Detector settings…** controls automatic tracking response and the box range. The minimum is a search target based on available picture detail. The maximum is a firm cap. Set animation speed to zero in **Live controls → Appearance** to freeze time-driven graphics while tracking continues. **Layers** holds scene switches. **Presets & export** holds saved looks and output sizes.
 - The main timeline previews the selected frame before export. **Original** compares it with the source at the same point. **First frame** returns to the start for manual target selection. Automatic seeks initialize tracking near the selected frame for speed, so exact IDs can differ from the sequential export. Manual tracking may need to process intervening frames, and the app shows buffering progress.
 - **Inspector** shows video metadata, Windows hardware, and live resource samples. GPU engine load appears when Windows exposes the relevant counters. Render throughput and ETA come from processed frames and appeared in testing. Exports retain the existing silent MP4 and CSV formats.
 

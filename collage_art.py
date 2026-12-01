@@ -8,7 +8,8 @@ import cv2
 import numpy as np
 
 from dots_effect import blend
-from graphic_looks import label_mask
+from graphic_looks import has_custom_typography, label_mask, typography_color, typography_mask
+from nexus_paths import keep_path, rectangle, stroke
 
 
 class CollageMedia:
@@ -58,10 +59,16 @@ def format_text(template, index, fps, count, identity=None):
     return re.sub(r"\{(time|frame|count|id)\}", lambda found: values[found[1]], template)
 
 
-def caption(image, text, x, y, align, size, tint, opacity=100):
+def caption(image, text, x, y, align, size, tint, opacity=100, typography=None):
     if not text or not opacity:
         return
-    mask, shadow = label_mask(text, "Mono", max(7, size))
+    if typography is None:
+        mask, shadow = label_mask(text, "Mono", max(7, size))
+    else:
+        size = max(7, min(96, round(size*typography.label_size/100)))
+        mask, shadow = typography_mask(text, typography.label_style, size, typography)
+        tint = typography_color(typography, tint)
+        opacity = opacity * typography.label_opacity/100
     h, w = image.shape[:2]
     mh, mw = mask.shape
     if align == "Right":
@@ -95,7 +102,7 @@ def track_for(tile, tracks, media, width, height):
     return track
 
 
-def place_tile(image, pixels, tile, center, shape, tint, zoom):
+def place_tile(image, pixels, tile, center, shape, tint, zoom, finish, identity):
     height, width = image.shape[:2]
     tw, th = shape
     ph, pw = pixels.shape[:2]
@@ -125,9 +132,12 @@ def place_tile(image, pixels, tile, center, shape, tint, zoom):
     roi = image[top:bottom, left:right]
     mixed = blend(roi, layer, tile.blend)
     roi[:] = np.uint8(np.rint(roi + (mixed.astype(np.float32)-roi)*(alpha[:, :, None] * tile.opacity/25500)))
-    if tile.border:
+    if tile.border and keep_path(identity+521, finish.density):
         edge = tuple(round(component * tile.opacity/100) for component in tint)
-        cv2.polylines(image, [np.rint(quad).astype(np.int32)], True, edge, 1, cv2.LINE_AA)
+        if finish.width:
+            stroke(image, quad, edge, finish.pixels(1), closed=True)
+        else:
+            cv2.polylines(image, [np.rint(quad).astype(np.int32)], True, edge, 1, cv2.LINE_AA)
     return quad
 
 
@@ -136,12 +146,17 @@ def render_collage(image, source, tracks, look, index, fps, media, tint):
     height, width = image.shape[:2]
     short = min(height, width)
     text_size = max(8, round(short*.020))
-    if options.frame:
+    typography = look.graphics if has_custom_typography(look.graphics) else None
+    finish = look.finish
+    if options.frame and keep_path(633, finish.density):
         gap = max(4, round(short*.026))
-        cv2.rectangle(image, (gap, gap), (width-gap-1, height-gap-1), tint, 1, cv2.LINE_AA)
+        if finish.width:
+            rectangle(image, (gap, gap), (width-gap-1, height-gap-1), tint, finish.pixels(1))
+        else:
+            cv2.rectangle(image, (gap, gap), (width-gap-1, height-gap-1), tint, 1, cv2.LINE_AA)
     active = [tile for tile in options.tiles if tile.opacity] if look.crops else ()
     media.limit({tile.path for tile in active if tile.source == "Video file"})
-    for tile in active:
+    for tile_index, tile in enumerate(active):
         tracked = track_for(tile, tracks, media, width, height) if tile.source == "Tracked crop" else None
         identity = None
         pixels = source
@@ -158,15 +173,18 @@ def render_collage(image, source, tracks, look, index, fps, media, tint):
         th = max(2, round(tw*.78*tile.aspect/100))
         center = round(width*tile.x/100), round(height*tile.y/100)
         zoom = 1 if tracked is not None else tile.zoom/100
-        quad = place_tile(image, pixels, tile, center, (tw, th), tint, zoom)
-        if tracked is not None and tile.leader:
+        quad = place_tile(image, pixels, tile, center, (tw, th), tint, zoom, finish, tile_index)
+        if tracked is not None and tile.leader and keep_path(tile_index+821, finish.density):
             start = tuple(np.rint(point).astype(int))
             nearest = tuple(np.rint(min(quad, key=lambda q: np.linalg.norm(q-point))).astype(int))
-            cv2.line(image, start, nearest, tint, 1, cv2.LINE_AA)
+            if finish.width:
+                stroke(image, (start, nearest), tint, finish.pixels(1))
+            else:
+                cv2.line(image, start, nearest, tint, 1, cv2.LINE_AA)
         caption(image, format_text(tile.title, index, fps, len(tracks), identity),
-                round(quad[:, 0].min()), round(quad[:, 1].min())-8, "Left", text_size, tint, tile.opacity)
+                round(quad[:, 0].min()), round(quad[:, 1].min())-8, "Left", text_size, tint, tile.opacity, typography)
     if look.labels:
         for text in options.captions:
             caption(image, format_text(text.text, index, fps, len(tracks)),
                     round(width*text.x/100), round(height*text.y/100), text.align,
-                    round(text_size*text.size/100), tint, text.opacity)
+                    round(text_size*text.size/100), tint, text.opacity, typography)

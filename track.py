@@ -9,7 +9,7 @@ import tempfile
 import cv2
 
 
-def tracked_frames(capture, box, max_tracking_edge=None):
+def tracked_frames(capture, box, max_tracking_edge=None, *, engine="CSRT", fast=False):
     """Yield each decoded frame and its tracked box, or None on tracking loss."""
     ok, frame = capture.read()
     if not ok:
@@ -31,7 +31,17 @@ def tracked_frames(capture, box, max_tracking_edge=None):
                            40 / min(width, height)))
     data_size = (round(frame_width * scale), round(frame_height * scale))
     ratio_x, ratio_y = data_size[0] / frame_width, data_size[1] / frame_height
-    tracker = cv2.TrackerCSRT_create()
+    if engine == "KCF":
+        tracker = cv2.TrackerKCF_create()
+    elif fast:
+        settings = cv2.TrackerCSRT_Params()
+        settings.template_size = 110.
+        settings.number_of_scales = 13
+        settings.admm_iterations = 2
+        settings.use_segmentation = False
+        tracker = cv2.TrackerCSRT_create(settings)
+    else:
+        tracker = cv2.TrackerCSRT_create()
     initial = tuple(box)
     if scale < 1:
         left, top = round(x * ratio_x), round(y * ratio_y)

@@ -16,8 +16,10 @@ from dots_effect import DOTS, DotsRenderer
 from graphics_settings import needs_scene_tracks
 from nexus_video import H264Writer, verify_h264
 from scene_effects import SCENE_MODES, SceneTracker, paint_scene, transform_track
+from nexus_finish import finish_frame
 from studio_effects import Effect, QUALITY, box_corners, surface_frames
 from track import tracked_frames
+from subject_layers import SubjectEffects, tracked_subjects
 
 
 class Cancelled(Exception):
@@ -36,7 +38,7 @@ def writes_tracking_data(look):
     return look.mode != DOTS and needs_scene_tracks(look)
 
 
-def export_track(source, selection, destination, look, planar, cancel, progress, finalizing=None):
+def export_track(source, selection, destination, look, planar, cancel, progress, finalizing=None, *, subjects=()):
     positions = destination.with_suffix(".csv")
     if destination.suffix.lower() != ".mp4":
         raise ValueError("Save the output as an MP4 file.")
@@ -47,7 +49,8 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
         raise ValueError("An output already exists. Choose another filename.")
     look.validate()
     automatic = look.mode in SCENE_MODES
-    effect = None if automatic or is_dots else Effect(look)
+    effect = None if automatic or is_dots or subjects else Effect(look)
+    layers = SubjectEffects(subjects) if subjects else None
     dots = DotsRenderer(look.dots) if is_dots else None
     soft = SoftAsciiRenderer(look) if look.mode == SOFT_ASCII else None
     scene = SceneTracker(look.detail, look) if automatic and has_data else None
@@ -72,11 +75,13 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
         pad = padded_size != render_size
         lost = set()
         count = 0
-        if automatic or is_dots:
+        if subjects:
+            tracks = tracked_subjects(capture, subjects, 960)
+        elif automatic or is_dots:
             tracks = decoded_frames(capture, scene)
         else:
             tracks = surface_frames(capture, selection) if planar else tracked_frames(
-                capture, selection, max_tracking_edge=960
+                capture, selection, max_tracking_edge=960, engine=look.subject_tracker
             )
 
         with tempfile.TemporaryDirectory(prefix=".nexus-", dir=destination.parent) as stage:
@@ -91,14 +96,21 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
                     if automatic and rows is not None:
                         rows.writerow(("frame", "status", "id", "center_x", "center_y", "radius"))
                     elif rows is not None:
-                        rows.writerow(header + corners if planar else header)
+                        rows.writerow((header + ("layer",)) if len(subjects) > 1 else header + corners if planar else header)
                     for index, (frame, region) in enumerate(tracks):
                         if cancel.is_set():
                             raise Cancelled
                         if frame.shape[:2] != (height, width):
                             raise ValueError("The video size changed during tracking.")
                         quad = None
-                        if automatic and rows is not None:
+                        if subjects:
+                            for layer_id, box in enumerate(region, 1):
+                                fields = box if box is not None else ("",)*4
+                                status = "tracked" if box is not None else "lost"
+                                rows.writerow((index, status, *fields, *((subjects[layer_id-1].slot or layer_id,) if len(subjects)>1 else ())))
+                            if any(box is None for box in region):
+                                lost.add(index)
+                        elif automatic and rows is not None:
                             if region:
                                 for identity, center, radius, _, _ in region:
                                     rows.writerow((index, "tracked", identity,
@@ -123,14 +135,16 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
                             frame = cv2.resize(frame, render_size, interpolation=cv2.INTER_AREA)
                             if quad is not None:
                                 quad = quad * factors
-                        if automatic:
+                        if subjects:
+                            frame = layers.apply(frame, region, factors)
+                        elif automatic:
                             region = region or ()
                             if resize:
                                 region = [transform_track(track, factors) for track in region]
                             frame = paint_scene(frame, region, look, index, fps,
                                                 scene.crop_ids if scene is not None else None, media, soft)
                         elif is_dots:
-                            frame = dots.frame(frame)
+                            frame = finish_frame(dots.frame(frame), frame, look.finish)
                         else:
                             effect.apply(frame, quad, planar)
                         if pad:

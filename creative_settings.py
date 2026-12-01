@@ -41,6 +41,120 @@ def check_colors(colors):
         raise ValueError("Use six-digit colors, such as #78EDBE.")
 
 
+TORUS = "Organic torus"
+LIGHT_SCOPES = ("Effect only", "Shapes & vectors", "Whole frame")
+SUBJECT_RANGES = {
+    "search": (10, 300), "max_step": (0, 200), "smoothing": (0, 95),
+    "similarity": (20, 98), "hold": (0, 30),
+}
+
+
+@dataclass(frozen=True)
+class SubjectMotion:
+    search: int = 100
+    max_step: int = 46
+    smoothing: int = 18
+    similarity: int = 62
+    hold: int = 3
+    recover: bool = True
+
+    def validate(self):
+        check_ranges(self, SUBJECT_RANGES)
+        if type(self.recover) is not bool:
+            raise ValueError("Reacquisition must be on or off.")
+
+FINISH_RANGES = {
+    "density": (0, 100), "luminance": (-100, 100), "glow": (0, 100),
+    "glow_radius": (1, 60), "glow_threshold": (0, 99),
+}
+
+
+@dataclass(frozen=True)
+class FinishArt:
+    width: int = 0
+    density: int = 100
+    luminance: int = 0
+    glow: int = 0
+    glow_radius: int = 14
+    glow_threshold: int = 48
+    scope: str = "Effect only"
+    glow_enabled: bool = True
+
+    def validate(self):
+        check_ranges(self, {"width": (0, 800), **FINISH_RANGES})
+        check_options(self, {"scope": LIGHT_SCOPES})
+        if type(self.glow_enabled) is not bool:
+            raise ValueError("Glow must be on or off.")
+
+    @property
+    def styled_lines(self):
+        return self.width != 0 or self.density != 100
+
+    @property
+    def lighting(self):
+        return self.bloom != 0 or self.luminance != 0
+
+    @property
+    def bloom(self):
+        return self.glow if self.glow_enabled else 0
+
+    def pixels(self, default):
+        return self.width / 100 if self.width else default
+
+
+TORUS_LAYOUTS = ("Even", "Clusters", "Random")
+TORUS_ANCHORS = ("Track points", "Free ring")
+TORUS_PALETTES = {
+    "Custom": (), "Sea glass": ("#2D5BAA", "#4ACCB9", "#DEEDE4"),
+    "Ember": ("#7420A0", "#E64E7C", "#FFB77E"), "Iridescent": ("#6767FE", "#FF8AC8", "#88F8ED"),
+    "Ice": ("#345277", "#88AFC9", "#F4FDFF"),
+}
+TORUS_RANGES = {
+    "size": (15, 100), "tube": (8, 75), "lobes": (0, 12), "deform": (0, 100),
+    "twist": (-8, 8), "flatten": (20, 150), "seed": (0, 999999),
+    "strands": (3, 100), "groups": (1, 16), "grouping": (0, 100),
+    "scatter": (0, 100), "particles": (0, 350), "tilt": (-85, 85),
+    "rotation": (-180, 180), "spin": (-150, 150), "flow": (-200, 200),
+    "breathe": (0, 100), "backdrop": (0, 100), "x": (0, 100), "y": (0, 100),
+    "anchors": (1, 24), "follow": (0, 100), "track_pull": (0, 100), "tethers": (0, 100),
+}
+
+
+@dataclass(frozen=True)
+class TorusArt:
+    size: int = 74
+    tube: int = 37
+    lobes: int = 3
+    deform: int = 33
+    twist: int = 1
+    flatten: int = 93
+    seed: int = 78
+    strands: int = 48
+    groups: int = 7
+    grouping: int = 68
+    scatter: int = 34
+    particles: int = 85
+    layout: str = "Clusters"
+    tilt: int = 48
+    rotation: int = -19
+    spin: int = 20
+    flow: int = 28
+    breathe: int = 18
+    backdrop: int = 21
+    palette: str = "Sea glass"
+    x: int = 50
+    y: int = 50
+    anchor_mode: str = "Track points"
+    anchors: int = 9
+    follow: int = 76
+    track_pull: int = 48
+    tethers: int = 58
+
+    def validate(self):
+        check_ranges(self, TORUS_RANGES)
+        check_options(self, {"layout": TORUS_LAYOUTS, "palette": TORUS_PALETTES, "anchor_mode": TORUS_ANCHORS})
+
+
 ASCII_RANGES = {
     "brightness": (-100, 100), "contrast": (-100, 160), "gamma": (25, 250), "dither": (0, 200),
     "low": (0, 100), "high": (0, 100), "feather": (0, 35), "ink": (0, 100), "backdrop_dim": (0, 100),

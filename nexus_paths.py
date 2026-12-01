@@ -6,10 +6,37 @@ import cv2
 import numpy as np
 
 
+def keep_path(identity, density):
+    """Keep a stable subset as the density slider moves."""
+    if density == 100:
+        return True
+    mixed = (int(identity) * 0x9E3779B1) & 0xFFFFFFFF
+    mixed ^= mixed >> 16
+    return mixed % 100 < density
+
+
+def rectangle(image, first, last, tint, width):
+    x, y = first
+    right, bottom = last
+    stroke(image, ((x, y), (right, y), (right, bottom), (x, bottom)),
+           tint, width, closed=True)
+
+
+def ellipse(image, center, axes, tint, width):
+    angles = np.linspace(0, 2*np.pi, 36, endpoint=False)
+    points = np.column_stack((np.cos(angles), np.sin(angles))) * axes + center
+    stroke(image, points, tint, width, closed=True)
+
+
 def stroke(image, points, tint, width, opacity=1., closed=False):
     if len(points) < 2 or width <= 0 or opacity <= 0:
         return
+    points = np.asarray(points, dtype=np.float32)
     thick = math.ceil(width)
+    if width == thick and opacity == 1:
+        xy = np.rint(points * 16).astype(np.int32)
+        cv2.polylines(image, [xy], closed, tint, thick, cv2.LINE_AA, shift=4)
+        return
     h, w = image.shape[:2]
     pad = thick + 2
     left, top = np.floor(np.min(points, axis=0)).astype(int) - pad
@@ -19,18 +46,17 @@ def stroke(image, points, tint, width, opacity=1., closed=False):
         return
     xy = np.rint((points - (left, top)) * 16).astype(np.int32)
     roi = image[top:bottom, left:right]
-    if width == thick and opacity == 1:
-        cv2.polylines(roi, [xy], closed, tint, thick, cv2.LINE_AA, shift=4)
-        return
     active = np.zeros(roi.shape[:2], np.uint8)
     cv2.polylines(active, [xy], closed, 255, thick, cv2.LINE_AA, shift=4)
     rows, cols = np.nonzero(active)
-    mix = active[rows, cols, None].astype(np.float32) * (opacity * width / (255*thick))
+    mix = active[rows, cols].astype(np.float32) * (opacity * width / (255*thick))
+    if image.ndim == 3:
+        mix = mix[:, None]
     rgb = roi[rows, cols]
     roi[rows, cols] = np.uint8(np.rint(rgb + (np.float32(tint) - rgb) * mix))
 
 
-def animated_path(image, start, end, tint, width, cfg, phase, identity, arrow=False):
+def animated_path(image, start, end, tint, width, cfg, phase, identity, arrow=False, density=100, fixed_width=False):
     points = np.asarray((start, end), np.float32)
     origin, target = points
     vec = target - origin
@@ -80,9 +106,11 @@ def animated_path(image, start, end, tint, width, cfg, phase, identity, arrow=Fa
         stroke(image, np.array((tip-axis*arm+cross*arm*.53, tip, tip-axis*arm-cross*arm*.53)),
                tint, width, active)
     for j in range(cfg.branches):
+        if not keep_path(identity*127 + j + 31, density):
+            continue
         fraction = (j+1)/(cfg.branches+1)
         root = xy[min(len(xy)-1, round(fraction*(len(xy)-1)))]
         slant = -1 if (j+identity) % 2 else 1
         branch = length*(.12+.17*cfg.path_bend/100)
         end = root + unit*branch*(.55+.45*wave) + normal*slant*branch*(.42+.40*wave)
-        stroke(image, np.array((root, end)), tint, width*.78, active*(.50+.5*wave))
+        stroke(image, np.array((root, end)), tint, width if fixed_width else width*.78, active*(.50+.5*wave))

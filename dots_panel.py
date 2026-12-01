@@ -9,20 +9,14 @@ from dots_effect import (
 )
 
 
-class DotsPanel(tk.Toplevel):
-    def __init__(self, app, settings):
-        super().__init__(app)
+class DotsPanel(ttk.Frame):
+    def __init__(self, parent, app, look):
+        super().__init__(parent)
         self.app = app
-        self.title("Nexus · Soft Dots")
-        self.geometry("625x575")
-        self.minsize(560, 535)
-        self.configure(bg="#111827")
-        self.transient(app)
-        self.protocol("WM_DELETE_WINDOW", self.finish)
         self.pending = None
         self.synchronizing = False
         self.values = {}
-        for key, value in asdict(settings).items():
+        for key, value in asdict(look.dots).items():
             kind = tk.BooleanVar if type(value) is bool else tk.IntVar if type(value) is int else tk.StringVar
             self.values[key] = kind(self, value)
             self.values[key].trace_add("write", self.schedule)
@@ -35,14 +29,12 @@ class DotsPanel(tk.Toplevel):
             tab.columnconfigure(1, weight=1)
             book.add(tab, text=name)
             populate(tab)
-        ttk.Label(self, textvariable=self.message, wraplength=555, background="#111827",
-                  foreground="#c0cbde", padding=(15, 0)).pack(fill="x", pady=(3, 5))
+        ttk.Label(self, textvariable=self.message, wraplength=555,
+                  padding=(15, 0)).pack(fill="x", pady=(3, 5))
         buttons = ttk.Frame(self, padding=(10, 6))
         buttons.pack(fill="x", padx=15, pady=(0, 12))
         ttk.Button(buttons, text="Reset to reference", command=self.reset).pack(side="left")
         ttk.Button(buttons, text="Use ASCII glyphs", command=self.to_ascii).pack(side="left", padx=7)
-        ttk.Button(buttons, text="Close", command=self.finish).pack(side="right")
-        ttk.Button(buttons, text="Apply to preview", command=self.apply).pack(side="right", padx=8)
 
     def dots(self, tab):
         self.numeric(tab, 0, "size", "Dot size", 3, 80)
@@ -125,6 +117,9 @@ class DotsPanel(tk.Toplevel):
             self.after_cancel(self.pending)
             self.pending = None
 
+    def synchronize(self, look):
+        self.set_settings(look.dots)
+
     def set_settings(self, settings):
         self.cancel_pending()
         self.synchronizing = True
@@ -134,14 +129,14 @@ class DotsPanel(tk.Toplevel):
 
     def schedule(self, *_):
         if not self.synchronizing and self.pending is None:
-            self.pending = self.after(65, self.apply)
+            self.pending = self.after(65, self.flush)
 
     def reset(self):
         if self.app.confirm_replace("reset Soft Dots to its reference values"):
             self.set_settings(DotsSettings())
-            self.apply()
+            self.flush()
 
-    def apply(self):
+    def flush(self):
         self.cancel_pending()
         try:
             settings = DotsSettings(**{key: value.get() for key, value in self.values.items()}).validate()
@@ -153,14 +148,9 @@ class DotsPanel(tk.Toplevel):
         return True
 
     def to_ascii(self):
-        if self.apply():
+        if self.flush():
             self.app.copy_dots_to_ascii()
-
-    def finish(self):
-        if self.apply():
-            self.close()
 
     def close(self):
         self.cancel_pending()
-        self.app.dots_panel = None
         self.destroy()
