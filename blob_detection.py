@@ -7,6 +7,8 @@ from typing import NamedTuple
 import cv2
 import numpy as np
 
+from nexus_detection import COLOR_DETECTORS, SEMANTIC_DETECTORS, SemanticDetector, color_mask
+
 
 class Region(NamedTuple):
     id: int
@@ -38,21 +40,23 @@ class BlobTracker:
         self.count = 0
         self.last_detection = -1000
         self.scan_count = 0
+        self.semantic = SemanticDetector()
 
-    def update(self, gray, settings, limit, response):
+    def update(self, gray, settings, limit, response, image=None):
         height, width = gray.shape
-        smoothed = cv2.GaussianBlur(gray, (5, 5), 0)
+        motion = settings.detector == "Motion blobs"
         self.blobs = self.blobs[:limit]
         elapsed = self.count - self.last_detection
         if elapsed >= settings.interval:
-            boxes = self.detect(smoothed, settings, limit)
+            boxes = self.detect(gray, settings, limit, image)
             self.match(boxes, limit, max(1, min(settings.interval, elapsed)), min(height, width))
             self.last_detection = self.count
             self.scan_count += 1
         else:
             for blob in self.blobs:
                 blob.position = blob.position + blob.velocity
-        self.previous = smoothed
+        if motion:
+            self.previous = cv2.GaussianBlur(gray, (5, 5), 0)
         self.count += 1
 
         alpha = .18 + .82 * response / 100
@@ -63,31 +67,40 @@ class BlobTracker:
         return [Region(blob.id, blob.smooth, float(np.mean(blob.extent)) / 2,
                        np.array(blob.trail), blob.extent) for blob in self.blobs]
 
-    def detect(self, image, settings, limit):
-        if settings.detector == "Motion blobs":
-            if self.previous is None:
-                return []
-            change = cv2.absdiff(image, self.previous)
-            mask = cv2.compare(change, settings.threshold, cv2.CMP_GE)
-            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, KERNEL)
-        elif settings.detector == "Bright blobs":
-            mask = cv2.compare(image, settings.threshold, cv2.CMP_GE)
+    def detect(self, gray, settings, limit, image=None):
+        name = settings.detector
+        if name in SEMANTIC_DETECTORS:
+            raw = self.semantic.boxes(image, gray, settings, limit)
+            candidates = [(float(w*h), x, y, w, h) for x, y, w, h in raw]
         else:
-            mask = cv2.compare(image, settings.threshold, cv2.CMP_LE)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, KERNEL)
-        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        area = image.shape[0] * image.shape[1]
-        lo, hi = (max(7, area * settings.min_size / 10000), area * settings.max_size / 10000)
-        spacing = min(image.shape) * settings.spacing / 100
-        candidates = []
-        for contour in contours:
-            if not lo <= cv2.contourArea(contour) <= hi:
-                continue
-            x, y, w, h = cv2.boundingRect(contour)
-            center = np.float32((x + w / 2, y + h / 2))
-            candidates.append((w * h, center, np.float32((w, h))))
+            if name in COLOR_DETECTORS:
+                mask = color_mask(image, settings)
+            else:
+                smoothed = cv2.GaussianBlur(gray, (5, 5), 0)
+                if name == "Motion blobs":
+                    if self.previous is None:
+                        return []
+                    change = cv2.absdiff(smoothed, self.previous)
+                    mask = cv2.compare(change, settings.threshold, cv2.CMP_GE)
+                    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, KERNEL)
+                else:
+                    mask = cv2.compare(smoothed, settings.threshold,
+                                       cv2.CMP_GE if name == "Bright blobs" else cv2.CMP_LE)
+            mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, KERNEL)
+            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            candidates = [(cv2.contourArea(contour), *cv2.boundingRect(contour)) for contour in contours]
+        height, width = gray.shape
+        area = height*width
+        lo, hi = max(7, area*settings.min_size/10000), area*settings.max_size/10000
+        spacing = min(height, width)*settings.spacing/100
         selected = []
-        for _, center, extent in sorted(candidates, key=lambda item: -item[0]):
+        for area, x, y, w, h in sorted(candidates, key=lambda item: -item[0]):
+            left, top = max(0, x), max(0, y)
+            right, bottom = min(width, x+w), min(height, y+h)
+            if not lo <= area <= hi or right <= left or bottom <= top:
+                continue
+            center = np.float32(((left+right)/2, (top+bottom)/2))
+            extent = np.float32((right-left, bottom-top))
             if all(np.linalg.norm(center - pos) >= spacing for pos, _ in selected):
                 selected.append((center, extent))
             if len(selected) >= limit:
