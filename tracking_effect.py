@@ -154,7 +154,7 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
                         if crt is not None:
                             if continuity is not None and continuity.motion.cut:
                                 crt.clear()
-                            crt.push(frame)
+                            crt.push(frame, look.crt, region or ())
                         if resize:
                             frame = cv2.resize(frame, render_size, interpolation=cv2.INTER_AREA)
                             if quad is not None:

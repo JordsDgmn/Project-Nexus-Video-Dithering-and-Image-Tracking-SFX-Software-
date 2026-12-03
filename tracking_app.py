@@ -319,7 +319,10 @@ class TrackingApp(TkinterDnD.Tk):
         updated = with_settings(self.style, **changes).validate()
         if updated != self.style:
             self.style = updated
-            self.update_detector_summary()
+            if "crt" in changes:
+                self.change_effect()
+            else:
+                self.update_detector_summary()
             self.schedule_refresh()
 
     def apply_creative(self, **changes):
@@ -479,14 +482,15 @@ class TrackingApp(TkinterDnD.Tk):
             self.return_first()
 
     def has_detector(self):
-        return self.active_mode in TRACKING_MODES or self.active_target != AUTO
+        return (self.active_mode in TRACKING_MODES or self.active_target != AUTO
+                or (self.active_mode == CRT and self.style.crt.selection == "Tracked details"))
 
     def update_detector_summary(self):
         if self.active_target == SUBJECT:
             summary = f"Subject tracker · {self.style.subject_tracker}"
         elif self.active_target == SURFACE:
             summary = "Surface tracking · four corners"
-        elif self.active_mode in TRACKING_MODES:
+        elif self.active_mode in TRACKING_MODES or self.active_mode == CRT and self.has_detector():
             name = self.style.graphics.detector
             if name == "Color regions":
                 name += f" · {self.style.graphics.color_band}"

@@ -12,6 +12,10 @@ VECTOR_RANGES = {
     "profile_amount": (0, 100), "spacing": (2, 85), "fill": (10, 95),
     "head_count": (2, 8), "head_position": (10, 100), "head_size": (5, 50), "head_width": (20, 120),
 }
+CRT_SELECTIONS = ("Whole frame", "Highlights", "Midtones", "Shadows", "Outlines", "Tracked details")
+CRT_DEPTH_CUES = ("Off", "Ground perspective", "Center focus", "Local detail")
+CRT_MASK_FIELDS = ("selection", "selection_level", "selection_range", "selection_feather", "track_area",
+                   "depth_cue", "depth", "depth_range")
 CRT_PALETTES = ("Solar phosphor", "Source color", "Amber", "Green", "Ice blue")
 CRT_RANGES = {
     "threshold": (0, 95), "contrast": (50, 220), "exposure": (25, 225), "backdrop": (0, 100),
@@ -19,6 +23,8 @@ CRT_RANGES = {
     "bloom": (0, 100), "radius": (1, 48), "scanlines": (0, 100), "pitch": (2, 12),
     "rgb_split": (0, 24), "mask": (0, 100), "grain": (0, 100), "specks": (0, 100),
     "vignette": (0, 100), "jitter": (0, 30),
+    "selection_level": (0, 100), "selection_range": (1, 100), "selection_feather": (0, 100),
+    "depth": (0, 100), "depth_range": (2, 100), "track_area": (20, 300), "spill": (0, 100),
 }
 ETHEREAL_MATTES = ("Body silhouette", "Soft aura")
 ETHEREAL_BLENDS = ("Screen", "Add", "Tint")
@@ -73,9 +79,25 @@ class CRTArt:
     specks: int = 30
     vignette: int = 46
     jitter: int = 2
+    selection: str = "Whole frame"
+    selection_level: int = 65
+    selection_range: int = 22
+    selection_feather: int = 20
+    depth_cue: str = "Off"
+    depth: int = 50
+    depth_range: int = 38
+    track_area: int = 115
+    spill: int = 70
+
+    @property
+    def selective(self):
+        return self.selection != "Whole frame" or self.depth_cue != "Off"
+
+    def mask_key(self):
+        return tuple(getattr(self, item) for item in CRT_MASK_FIELDS)
 
     def validate(self):
-        check_options(self, {"palette": CRT_PALETTES})
+        check_options(self, {"palette": CRT_PALETTES, "selection": CRT_SELECTIONS, "depth_cue": CRT_DEPTH_CUES})
         check_ranges(self, CRT_RANGES)
 
 

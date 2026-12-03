@@ -129,7 +129,9 @@ class Graphics:
 def needs_scene_tracks(look):
     if look.mode == TORUS:
         return look.torus.anchor_mode == "Track points"
-    if look.mode in (CONTOURS, CRT):
+    if look.mode == CRT:
+        return look.crt.selection == "Tracked details"
+    if look.mode == CONTOURS:
         return False
     if look.mode not in (ASCII, SOFT_ASCII):
         return True

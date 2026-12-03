@@ -150,6 +150,10 @@ PRESETS = {
     "Soft ASCII · Bright halftone": replace(SCENE_LOOKS[SOFT_ASCII], dots=DotsSettings(
         size=13, hide_shadows=87, brightness=57, contrast=100)),
     **SCENE_LOOKS,
+    "CRT · Selective lights": replace(SCENE_LOOKS[CRT], temporal=TemporalArt(enabled=True),
+        crt=CRTArt(selection="Highlights", selection_level=63, selection_feather=28, spill=65)),
+    "CRT · Tracked highlights": replace(SCENE_LOOKS[CRT], max_boxes=16, temporal=TemporalArt(enabled=True),
+        crt=CRTArt(selection="Tracked details", track_area=85, selection_feather=30, spill=42)),
     "CRT · Ice tube": replace(SCENE_LOOKS[CRT], crt=CRTArt(palette="Ice blue", streak=54, scanlines=74)),
     "Ethereal · Face aura": replace(SCENE_LOOKS[ETHEREAL], tint="#FFC4E8",
         graphics=Graphics(detector="Faces", interval=5, max_size=9500, confidence=38),

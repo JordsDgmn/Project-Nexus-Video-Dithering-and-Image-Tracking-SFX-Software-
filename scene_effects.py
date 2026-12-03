@@ -311,7 +311,8 @@ def paint_scene(frame, tracks, look, index, fps, crop_ids=None, media=None, soft
         if not look.opacity:
             return frame
         if look.mode == CRT:
-            image = render_crt(continuity.tone(frame) if continuity else frame, look, crt, index, fps)
+            source = continuity.tone(frame) if continuity else None
+            image = render_crt(frame, look, crt, index, fps, tracks, source)
         else:
             stable_matte = continuity.matte() if continuity is not None and wants_body_matte(look) else None
             image = render_ethereal(frame, tracks, look, index, fps, mattes, stable_matte)

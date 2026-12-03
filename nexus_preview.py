@@ -197,6 +197,8 @@ class Stream:
                 return False
             if old.temporal != new.temporal:
                 return False
+            if new.mode == CRT and old.crt.mask_key() != new.crt.mask_key():
+                return False
             if self.continuity is not None:
                 if old.mode != new.mode or wants_body_matte(old) != wants_body_matte(new):
                     return False
@@ -319,7 +321,9 @@ class Stream:
         seek = None
         history = PREROLL if self.continuity is not None else MATTING_PREROLL
         if self.track and (self.tracker is None or target < self.index or target > self.index + 15):
-            seek = max(0, target-history)
+            seek = max(0, target-max(history, CRT_TAPS-1 if self.crt is not None else 0))
+            if self.crt is not None:
+                self.crt.clear()
             self.media.anchors.clear()
             self.tracker = SceneTracker(self.spec.look.detail, self.spec.look)
         elif self.manual and (self.iterator is None or target < self.index):
@@ -377,10 +381,6 @@ class Stream:
                 timing.run("matting", self.matte.push, original)
             if self.continuity is not None:
                 timing.run("tracking", self.continuity.push, original, self.index, self.spec.look)
-            if self.crt is not None:
-                if self.continuity is not None and self.continuity.motion.cut:
-                    self.crt.clear()
-                timing.run("effect", self.crt.push, original)
             if self.track:
                 work = timing.run("resize", preview_size, original, 640)
                 self.track_size = work.shape[1], work.shape[0]
@@ -389,6 +389,11 @@ class Stream:
                     timing.run("tracking", self.continuity.follow_mattes, work, self.tracks, self.tracker, self.spec.look)
                 if self.index == target and self.spec.edge == 640:
                     self.raw = work
+            if self.crt is not None:
+                if self.continuity is not None and self.continuity.motion.cut:
+                    self.crt.clear()
+                timing.run("effect", self.crt.push, original, self.spec.look.crt,
+                           self.tracks if self.track else (), self.track_size)
             if self.manual and self.index < target and self.index % 12 == 0:
                 progress(self.index, target)
         if self.raw is None:

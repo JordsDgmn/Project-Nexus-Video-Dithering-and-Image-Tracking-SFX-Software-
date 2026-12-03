@@ -15,7 +15,7 @@ from creative_settings import (
 )
 from dots_effect import BACKDROPS, BLENDS, BLURS, DOT_RANGES, FILTERS, GRADES, GRADIENTS, DotsSettings
 from graphics_settings import ASCII, ASCII_BACKDROPS, ASCII_COLORS
-from look_art import CRT_PALETTES, CRT_RANGES, ETHEREAL_BLENDS, ETHEREAL_MATTES, ETHEREAL_RANGES
+from look_art import CRT_DEPTH_CUES, CRT_PALETTES, CRT_RANGES, CRT_SELECTIONS, ETHEREAL_BLENDS, ETHEREAL_MATTES, ETHEREAL_RANGES
 
 
 MODES = (ASCII, SOFT_ASCII, CONTOURS, COLLAGE, TORUS, CRT, ETHEREAL)
@@ -365,12 +365,29 @@ class CreativePanel(ttk.Frame):
             ("radius", "Bloom radius", "Spreads the halo outward."),
         ), CRT_RANGES, start=1)
 
+        select = self.page("Selection", "Choose a tonal band, an outline, a set of tracks, or an approximate depth band.")
+        self.field(select, 0, "selection", "Apply CRT to", "Tracked details uses the detector selected in Live controls → Detector.",
+                   choices=CRT_SELECTIONS)
+        self.scales(select, (
+            ("selection_level", "Light / edge threshold %", "Sets the luminance cutoff or edge strength. Midtones use this as the center."),
+            ("selection_range", "Selection range %", "Controls the width of Midtones and how thick the outline selection is."),
+            ("selection_feather", "Selection feather %", "Softens the selected boundary."),
+            ("track_area", "Tracked region area %", "Scales the CRT patch around each tracked target."),
+        ), CRT_RANGES, start=1)
+        self.field(select, 5, "depth_cue", "Depth estimate", "Adds an approximate depth mask to the selection.",
+                   choices=CRT_DEPTH_CUES)
+        self.scales(select, (
+            ("depth", "Depth position %", "Zero selects nearer areas. 100 selects farther areas."),
+            ("depth_range", "Depth range %", "Controls how much of the frame is accepted around that depth."),
+        ), CRT_RANGES, start=6)
+
         trail = self.page("Trails", "Separate time-based trails from directional smear within a frame.")
         self.scales(trail, (
             ("persistence", "Phosphor persistence %", "Retains highlights from up to eleven previous frames."),
             ("streak", "Streak strength %", "Blends a directional smear from highlights and trails."),
             ("length", "Streak length", "Changes the distance each streak reaches."),
             ("angle", "Streak angle (°)", "Takes the smear from horizontal to diagonal or vertical."),
+            ("spill", "Trail outside selection %", "Lets selected lights and smears extend beyond the live mask."),
         ), CRT_RANGES)
 
         tube = self.page("Tube", "Dial in the scan grid, RGB separation, and noise.")

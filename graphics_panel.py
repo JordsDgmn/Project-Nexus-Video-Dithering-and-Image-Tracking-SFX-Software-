@@ -285,7 +285,7 @@ class GraphicsPanel(ControlsWindow):
         dither = self.page("Global dither")
         ttk.Button(dither, text="Open Dithering…", command=self.app.open_dither).grid(row=0, column=0, sticky="w")
         self.note(dither, 1, "Dithering opens its own window. Ordered dither controls for a selected region stay under Dither.")
-        if self.mode in TRACKING_MODES or self.mode in PATCH_MODES or self.mode == DITHER:
+        if self.mode in (*TRACKING_MODES, CRT) or self.mode in PATCH_MODES or self.mode == DITHER:
             self.detector_page(self.page("Detector"))
         if self.mode == DITHER:
             self.tabs.select(self.special_tab)

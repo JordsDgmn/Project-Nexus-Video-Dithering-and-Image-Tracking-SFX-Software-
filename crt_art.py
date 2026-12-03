@@ -3,6 +3,8 @@
 from collections import deque
 from functools import lru_cache
 
+from nexus_isolation import blend_region
+
 import cv2
 import numpy as np
 
@@ -24,21 +26,25 @@ class CRTFrames:
     def clear(self):
         self.frames.clear()
 
-    def push(self, frame):
+    def push(self, frame, settings=None, tracks=(), track_size=None):
         h, w = frame.shape[:2]
         scale = min(1., 448/max(w, h))
         size = max(1, round(w*scale)), max(1, round(h*scale))
         small = cv2.resize(frame, size, interpolation=cv2.INTER_AREA) if scale < 1 else frame
-        self.frames.append(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        mask = selection_mask(gray, settings, tracks, track_size or (w, h)) if settings and settings.selective else None
+        self.frames.append((gray, mask))
 
     def ghost(self, settings):
-        current = self.frames[-1]
+        current, _ = self.frames[-1]
         if not settings.persistence or len(self.frames) < 2:
             return np.zeros_like(current)
         trail = np.zeros_like(current)
         decay = .49 + .49*settings.persistence/100
         gain = settings.persistence/100
-        for i, sample in enumerate(reversed(tuple(self.frames)[:-1]), 1):
+        for i, (sample, mask) in enumerate(reversed(tuple(self.frames)[:-1]), 1):
+            if mask is not None:
+                sample = cv2.multiply(sample, mask, scale=1/255)
             light = cv2.convertScaleAbs(sample, alpha=gain * decay**i)
             cv2.max(trail, light, dst=trail)
         return trail
@@ -77,16 +83,61 @@ def smear(field, distance, angle):
                           borderMode=cv2.BORDER_REPLICATE) if angle else field
 
 
-def render_crt(frame, look, history, index, fps):
+def selection_mask(gray, spec, tracks, track_size):
+    h, w = gray.shape
+    mode = spec.selection
+    threshold = spec.selection_level/100
+    if mode == "Outlines":
+        high = max(8, round(threshold*275))
+        mask = cv2.Canny(gray, high*.46, high)
+        reach = max(1, round(spec.selection_range*min(w,h)/1200))
+        mask = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2*reach+1, 2*reach+1)))
+        alpha = mask.astype(np.float32)/255
+    elif mode == "Tracked details":
+        mask = np.zeros_like(gray)
+        scale = np.float32((w,h))/np.float32(track_size)
+        for _, center, radius, _, extent in tracks:
+            axes = np.maximum(2, np.maximum(extent*.5, radius*.4)*scale*spec.track_area/100)
+            cv2.ellipse(mask, tuple(np.rint(center*scale).astype(int)), tuple(np.rint(axes).astype(int)),
+                        0, 0, 360, 255, -1, cv2.LINE_AA)
+        alpha = mask.astype(np.float32)/255
+    elif mode == "Whole frame":
+        alpha = np.ones(gray.shape, np.float32)
+    else:
+        level = gray.astype(np.float32)/255
+        width = max(.015, spec.selection_range/250)
+        distance = {"Highlights": level-threshold, "Shadows": threshold-level,
+                    "Midtones": width-np.abs(level-threshold)}[mode]
+        alpha = np.clip(distance/max(.035, width*.48)+.5, 0, 1)
+    if spec.depth_cue != "Off":
+        if spec.depth_cue == "Ground perspective":
+            depth = np.linspace(1, 0, h, dtype=np.float32)[:, None]
+        elif spec.depth_cue == "Center focus":
+            depth = edge_falloff(w, h)
+        else:
+            local = cv2.absdiff(gray, cv2.GaussianBlur(gray,(0, 0), 3)).astype(np.float32)
+            depth = 1-np.clip(cv2.blur(local, (13,13))/21, 0, 1)
+        band = spec.depth_range/100
+        alpha *= np.clip((band-np.abs(depth-spec.depth/100))/max(.04, band*.45), 0, 1)
+    if spec.selection_feather:
+        alpha = cv2.GaussianBlur(alpha, (0,0), max(.25, spec.selection_feather*min(w,h)/2100))
+    return np.uint8(np.rint(alpha*255))
+
+
+def render_crt(frame, look, history, index, fps, tracks=(), sample=None):
     spec = look.crt
     h, w = frame.shape[:2]
     scale = min(1., 960/max(w,h))
     size = max(1,round(w*scale)), max(1,round(h*scale))
     source = cv2.resize(frame, size, interpolation=cv2.INTER_AREA) if scale < 1 else frame
     width, height = size
-    gray = cv2.cvtColor(source, cv2.COLOR_BGR2GRAY)
+    tones = source if sample is None else cv2.resize(sample, size, interpolation=cv2.INTER_AREA) if scale < 1 else sample
+    gray = cv2.cvtColor(tones, cv2.COLOR_BGR2GRAY)
     gate = phosphor_gate(spec.threshold, spec.contrast, spec.exposure)
+    mask = selection_mask(gray, spec, tracks, (w,h)) if spec.selective else None
     core = cv2.LUT(gray, gate)
+    if mask is not None:
+        core = cv2.multiply(core, mask, scale=1/255)
     if history is not None and history.frames and spec.persistence:
         trail_gate = phosphor_gate(max(0, spec.threshold-9), spec.contrast, spec.exposure)
         trails = cv2.LUT(history.ghost(spec), trail_gate)
@@ -140,4 +191,11 @@ def render_crt(frame, look, history, index, fps):
         if shift:
             image = cv2.warpAffine(image, np.float32(((1,0,shift),(0,1,0))), size,
                                    borderMode=cv2.BORDER_REPLICATE)
+    if mask is not None:
+        if spec.spill:
+            mask = cv2.max(mask, cv2.convertScaleAbs(halo, alpha=spec.spill/70))
+        alpha = cv2.resize(mask, (w,h), interpolation=cv2.INTER_LINEAR).astype(np.float32)/255
+        if scale < 1:
+            image = cv2.resize(image, (w,h), interpolation=cv2.INTER_LINEAR)
+        return blend_region(frame, image, alpha)
     return cv2.resize(image, (w,h), interpolation=cv2.INTER_LINEAR) if scale < 1 else image
