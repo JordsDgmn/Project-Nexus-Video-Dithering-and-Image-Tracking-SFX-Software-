@@ -19,6 +19,15 @@ PALETTES = {
 }
 
 
+GRADIENT_STOPS = {
+    "Neon": ("#060115", "#D625ED", "#64FFFA"),
+    "Heat": ("#12031E", "#DF2403", "#FFF7A4"),
+    "Steel": ("#02081C", "#537798", "#E6F5FF"),
+    "Sepia": ("#110B09", "#9B5F38", "#F9E6BC"),
+    "Spectrum": ("#050926", "#4D13A9", "#17B2DC", "#6CF459", "#FF952B", "#FFF8CD"),
+}
+
+
 class CRTFrames:
     def __init__(self):
         self.frames = deque(maxlen=CRT_TAPS)
@@ -55,6 +64,17 @@ def palette_lut(name):
     stops = np.array(PALETTES[name], dtype=np.float32)[:, ::-1]
     return np.uint8(np.column_stack([np.interp(np.arange(256), np.linspace(0, 255, len(stops)), channel)
                                      for channel in stops.T]))
+
+
+@lru_cache(maxsize=24)
+def gradient_lut(name, midpoint, custom):
+    colors = np.float32([tuple(bytes.fromhex(color[1:])[::-1])
+                        for color in (custom if name=="Custom" else GRADIENT_STOPS[name])])
+    positions = np.linspace(0, 1, len(colors))
+    pivot = midpoint/100
+    stops = np.where(positions <= .5, 2*pivot*positions, pivot + 2*(1-pivot)*(positions-.5))
+    return np.uint8(np.rint(np.column_stack([np.interp(np.linspace(0,1,256), stops, channel)
+                                             for channel in colors.T])))
 
 
 @lru_cache(maxsize=8)
@@ -158,6 +178,12 @@ def render_crt(frame, look, history, index, fps, tracks=(), sample=None):
         emissive = cv2.multiply(source, cv2.merge((drive, drive, drive)), scale=1/167)
     else:
         emissive = palette_lut(spec.palette)[drive]
+    if spec.gradient != "Off" and spec.gradient_amount:
+        inputs = drive if spec.gradient_source == "Phosphor drive" else gray
+        mapped = gradient_lut(spec.gradient, spec.gradient_midpoint,
+                              (spec.gradient_low, spec.gradient_mid, spec.gradient_high))[inputs]
+        amount = spec.gradient_amount/100
+        emissive = mapped if amount == 1 else cv2.addWeighted(emissive, 1-amount, mapped, amount, 0)
     image = cv2.addWeighted(source, spec.backdrop/100, emissive, 1, 0)
     if spec.rgb_split:
         offset = max(1, round(spec.rgb_split*min(size)/640))

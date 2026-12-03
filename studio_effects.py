@@ -154,6 +154,8 @@ PRESETS = {
         crt=CRTArt(selection="Highlights", selection_level=63, selection_feather=28, spill=65)),
     "CRT · Tracked highlights": replace(SCENE_LOOKS[CRT], max_boxes=16, temporal=TemporalArt(enabled=True),
         crt=CRTArt(selection="Tracked details", track_area=85, selection_feather=30, spill=42)),
+    "CRT · Neon gradient": replace(SCENE_LOOKS[CRT], crt=CRTArt(
+        gradient="Neon", gradient_amount=88, gradient_midpoint=62, selection="Highlights")),
     "CRT · Ice tube": replace(SCENE_LOOKS[CRT], crt=CRTArt(palette="Ice blue", streak=54, scanlines=74)),
     "Ethereal · Face aura": replace(SCENE_LOOKS[ETHEREAL], tint="#FFC4E8",
         graphics=Graphics(detector="Faces", interval=5, max_size=9500, confidence=38),

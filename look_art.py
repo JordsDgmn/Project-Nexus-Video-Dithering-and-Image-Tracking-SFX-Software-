@@ -16,6 +16,8 @@ CRT_SELECTIONS = ("Whole frame", "Highlights", "Midtones", "Shadows", "Outlines"
 CRT_DEPTH_CUES = ("Off", "Ground perspective", "Center focus", "Local detail")
 CRT_MASK_FIELDS = ("selection", "selection_level", "selection_range", "selection_feather", "track_area",
                    "depth_cue", "depth", "depth_range")
+CRT_GRADIENTS = ("Off", "Custom", "Neon", "Heat", "Steel", "Sepia", "Spectrum")
+CRT_GRADIENT_SOURCES = ("Phosphor drive", "Source luminance")
 CRT_PALETTES = ("Solar phosphor", "Source color", "Amber", "Green", "Ice blue")
 CRT_RANGES = {
     "threshold": (0, 95), "contrast": (50, 220), "exposure": (25, 225), "backdrop": (0, 100),
@@ -25,6 +27,7 @@ CRT_RANGES = {
     "vignette": (0, 100), "jitter": (0, 30),
     "selection_level": (0, 100), "selection_range": (1, 100), "selection_feather": (0, 100),
     "depth": (0, 100), "depth_range": (2, 100), "track_area": (20, 300), "spill": (0, 100),
+    "gradient_amount": (0, 100), "gradient_midpoint": (5, 95),
 }
 ETHEREAL_MATTES = ("Body silhouette", "Soft aura")
 ETHEREAL_BLENDS = ("Screen", "Add", "Tint")
@@ -88,6 +91,13 @@ class CRTArt:
     depth_range: int = 38
     track_area: int = 115
     spill: int = 70
+    gradient: str = "Off"
+    gradient_source: str = "Phosphor drive"
+    gradient_amount: int = 100
+    gradient_midpoint: int = 50
+    gradient_low: str = "#00010B"
+    gradient_mid: str = "#5446FB"
+    gradient_high: str = "#F8FFD2"
 
     @property
     def selective(self):
@@ -97,8 +107,10 @@ class CRTArt:
         return tuple(getattr(self, item) for item in CRT_MASK_FIELDS)
 
     def validate(self):
-        check_options(self, {"palette": CRT_PALETTES, "selection": CRT_SELECTIONS, "depth_cue": CRT_DEPTH_CUES})
+        check_options(self, {"palette": CRT_PALETTES, "selection": CRT_SELECTIONS, "depth_cue": CRT_DEPTH_CUES,
+                             "gradient": CRT_GRADIENTS, "gradient_source": CRT_GRADIENT_SOURCES})
         check_ranges(self, CRT_RANGES)
+        check_colors((self.gradient_low, self.gradient_mid, self.gradient_high))
 
 
 @dataclass(frozen=True)

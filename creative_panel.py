@@ -15,7 +15,8 @@ from creative_settings import (
 )
 from dots_effect import BACKDROPS, BLENDS, BLURS, DOT_RANGES, FILTERS, GRADES, GRADIENTS, DotsSettings
 from graphics_settings import ASCII, ASCII_BACKDROPS, ASCII_COLORS
-from look_art import CRT_DEPTH_CUES, CRT_PALETTES, CRT_RANGES, CRT_SELECTIONS, ETHEREAL_BLENDS, ETHEREAL_MATTES, ETHEREAL_RANGES
+from look_art import (CRT_DEPTH_CUES, CRT_GRADIENTS, CRT_GRADIENT_SOURCES, CRT_PALETTES, CRT_RANGES,
+                      CRT_SELECTIONS, ETHEREAL_BLENDS, ETHEREAL_MATTES, ETHEREAL_RANGES)
 
 
 MODES = (ASCII, SOFT_ASCII, CONTOURS, COLLAGE, TORUS, CRT, ETHEREAL)
@@ -364,6 +365,18 @@ class CreativePanel(ttk.Frame):
             ("bloom", "Bloom strength %", "Adds a halo to bright or persistent phosphor."),
             ("radius", "Bloom radius", "Spreads the halo outward."),
         ), CRT_RANGES, start=1)
+
+        grade = self.page("Gradient map", "Remap the CRT colors using an editable gradient.")
+        self.field(grade, 0, "gradient", "Gradient map", "Custom uses the three color stops below.", choices=CRT_GRADIENTS)
+        self.field(grade, 1, "gradient_source", "Map from", "Phosphor drive includes the bloom and trail brightness.",
+                   choices=CRT_GRADIENT_SOURCES)
+        self.scales(grade, (
+            ("gradient_amount", "Gradient blend %", "Mixes the map with the underlying phosphor palette."),
+            ("gradient_midpoint", "Midpoint %", "Moves the middle stop towards shadows or highlights."),
+        ), CRT_RANGES, start=2)
+        for row, (key, caption) in enumerate((("gradient_low", "Shadow color"), ("gradient_mid", "Midtone color"),
+                                               ("gradient_high", "Highlight color")), 4):
+            self.field(grade, row, key, caption, "Choose a stop for the Custom gradient.", color=True)
 
         select = self.page("Selection", "Choose a tonal band, an outline, a set of tracks, or an approximate depth band.")
         self.field(select, 0, "selection", "Apply CRT to", "Tracked details uses the detector selected in Live controls → Detector.",
