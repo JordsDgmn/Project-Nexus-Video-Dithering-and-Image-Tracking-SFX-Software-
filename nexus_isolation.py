@@ -99,8 +99,14 @@ def blend_region(clean, styled, alpha):
     return np.uint8(np.rint(clean + (styled.astype(np.float32)-clean)*alpha[:, :, None]))
 
 
-def finish_isolation(frame, alpha, settings):
-    if settings.output == "Composite" or alpha is None:
+def finish_isolation(clean, frame, alpha, settings):
+    if alpha is None:
+        return frame
+    if settings.scope == "Subject only":
+        frame = blend_region(clean, frame, alpha)
+    elif settings.scope == "Background only":
+        frame = blend_region(clean, frame, 1-alpha)
+    if settings.output == "Composite":
         return frame
     if settings.output == "Matte view":
         return cv2.cvtColor(np.uint8(np.rint(alpha*255)), cv2.COLOR_GRAY2BGR)

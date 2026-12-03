@@ -65,12 +65,14 @@ class TemporalArt:
             raise ValueError("Stabilization must be on or off.")
 
 
+ISOLATION_SCOPES = ("Whole frame", "Subject only", "Background only")
 ISOLATION_OUTPUTS = ("Composite", "Subject cutout", "Background cutout", "Matte view")
 ISOLATION_RANGES = {"edge": (-30, 30), "feather": (0, 20), "refine": (0, 100), "bias": (-20, 20)}
 
 
 @dataclass(frozen=True)
 class IsolationArt:
+    scope: str = "Whole frame"
     output: str = "Composite"
     edge: int = 0
     feather: int = 0
@@ -79,13 +81,17 @@ class IsolationArt:
     fill: str = "#000000"
 
     def validate(self):
-        check_options(self, {"output": ISOLATION_OUTPUTS})
+        check_options(self, {"output": ISOLATION_OUTPUTS, "scope": ISOLATION_SCOPES})
         check_ranges(self, ISOLATION_RANGES)
         check_colors((self.fill,))
 
     @property
     def active(self):
-        return self.output != "Composite"
+        return self.scoped or self.output != "Composite"
+
+    @property
+    def scoped(self):
+        return self.scope != "Whole frame"
 
 
 STROKE_PROFILES = ("Even", "Slit", "Tapered", "Variable width", "Comet", "Twin rail", "Dotted")

@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import colorchooser, filedialog, ttk
 
 from creative_panel import MODES as CREATIVE_MODES, TITLES, CreativePanel
-from creative_settings import (CONTOURS, CRT, ETHEREAL, FINISH_RANGES, ISOLATION_OUTPUTS, ISOLATION_RANGES, LIGHT_SCOPES, STROKE_PROFILES,
+from creative_settings import (CONTOURS, CRT, ETHEREAL, FINISH_RANGES, ISOLATION_OUTPUTS, ISOLATION_RANGES, ISOLATION_SCOPES, LIGHT_SCOPES, STROKE_PROFILES,
                                SUBJECT_RANGES, TEMPORAL_RANGES, TORUS)
 from dots_effect import DOTS
 from dots_panel import DotsPanel
@@ -330,14 +330,15 @@ class GraphicsPanel(ControlsWindow):
                            "Drag a subject box on frame one, then press Play preview.")
 
     def isolation_page(self, tab):
-        self.select(tab, 0, "Output", "iso_output", ISOLATION_OUTPUTS)
+        self.select(tab, 0, "Apply effects to", "iso_scope", ISOLATION_SCOPES)
+        self.select(tab, 1, "Output", "iso_output", ISOLATION_OUTPUTS)
         for row, (key, label) in enumerate((("edge", "Shrink / expand edge"),
                                            ("feather", "Feather"), ("refine", "Edge detail %"),
-                                           ("bias", "Matte coverage")), 1):
+                                           ("bias", "Matte coverage")), 2):
             self.slider(tab, row, label, "iso_"+key, *ISOLATION_RANGES[key])
-        self.color_field(tab, 5, "Cutout fill", "iso_fill")
-        self.note(tab, 6, "The offline AI matte follows people. Matte view shows the mask. Subject cutout "
-                          "fills the background. Background cutout fills the person.")
+        self.color_field(tab, 6, "Cutout fill", "iso_fill")
+        self.note(tab, 7, "Subject only and Background only mask the effects, including Global dither. "
+                          "Use Composite to keep the footage visible. Matte view shows the AI mask.")
 
     def stability_page(self, tab):
         self.toggle(tab, 0, "Stabilize across frames", "stable_enabled")

@@ -258,7 +258,7 @@ class Stream:
             sample = self.continuity.tone(image) if look.temporal.enabled else image
             image = apply_global_dither(image, look.global_dither, sample)
         if self.matte is not None:
-            image = finish_isolation(image, self.matte.mask(self.raw, look.isolation), look.isolation)
+            image = finish_isolation(self.raw, image, self.matte.mask(self.raw, look.isolation), look.isolation)
         return image
 
     def paint_look(self):

@@ -535,9 +535,9 @@ class TrackingApp(TkinterDnD.Tk):
         if self.active_mode == ARTWORK and not self.style.artwork:
             self.status.set("Choose a PNG or JPG overlay under Live controls → Appearance.")
 
-    def set_look(self, look, keep_quality=False, target=None, keep_global_dither=True):
-        if keep_global_dither:
-            look = with_settings(look, global_dither=self.style.global_dither)
+    def set_look(self, look, keep_quality=False, target=None, keep_frame_controls=True):
+        if keep_frame_controls:
+            look = with_settings(look, global_dither=self.style.global_dither, isolation=self.style.isolation)
         if target is None:
             automatic = look.mode in FULL_FRAME_MODES
             target = AUTO if automatic else SUBJECT if self.active_target == AUTO else self.active_target
@@ -622,11 +622,12 @@ class TrackingApp(TkinterDnD.Tk):
                                    for i, look in enumerate(settings.subject_layers)]
             self.layer_index = settings.active_layer
             self.box = self.subject_layers[self.layer_index].box
-            look = with_settings(self.subject_layers[self.layer_index].look, global_dither=settings.look.global_dither)
-            self.set_look(look, target=SUBJECT, keep_global_dither=False)
+            look = with_settings(self.subject_layers[self.layer_index].look, global_dither=settings.look.global_dither,
+                                 isolation=settings.look.isolation)
+            self.set_look(look, target=SUBJECT, keep_frame_controls=False)
             self.change_target(clear=False)
         else:
-            self.set_look(settings.look, target=settings.target, keep_global_dither=False)
+            self.set_look(settings.look, target=settings.target, keep_frame_controls=False)
         self.remember_settings(name=name)
         self.status.set(f"Loaded {name}.")
         return True

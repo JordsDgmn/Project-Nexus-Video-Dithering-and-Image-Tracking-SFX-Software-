@@ -152,10 +152,13 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
                             frame = cv2.resize(frame, render_size, interpolation=cv2.INTER_AREA)
                             if quad is not None:
                                 quad = quad * factors
+                        clean = frame
                         alpha = None
                         if matte is not None:
                             matte.push(frame)
                             alpha = matte.mask(frame, look.isolation)
+                            if look.isolation.scoped and not (automatic or is_dots):
+                                frame = frame.copy()
                         if subjects:
                             frame = layers.apply(frame, region, factors, continuity)
                         elif automatic:
@@ -176,7 +179,7 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
                             sample = continuity.tone(frame) if look.temporal.enabled else frame
                             frame = apply_global_dither(frame, look.global_dither, sample)
                         if matte is not None:
-                            frame = finish_isolation(frame, alpha, look.isolation)
+                            frame = finish_isolation(clean, frame, alpha, look.isolation)
                         if pad:
                             frame = cv2.copyMakeBorder(frame, 0, padded_size[1] - render_h, 0,
                                                        padded_size[0] - render_w, cv2.BORDER_REPLICATE)
