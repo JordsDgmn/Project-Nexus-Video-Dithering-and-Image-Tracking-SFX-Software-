@@ -42,6 +42,32 @@ def check_colors(colors):
 
 
 TORUS = "Organic torus"
+CRT = "CRT streaks"
+ETHEREAL = "Ethereal subject glow"
+TEMPORAL_RANGES = {
+    "strength": (0, 95), "response": (0, 100), "hold": (0, 36),
+    "outline_interval": (1, 12), "confirm": (1, 4),
+}
+
+
+@dataclass(frozen=True)
+class TemporalArt:
+    enabled: bool = False
+    strength: int = 69
+    response: int = 72
+    hold: int = 7
+    outline_interval: int = 3
+    confirm: int = 2
+
+    def validate(self):
+        check_ranges(self, TEMPORAL_RANGES)
+        if type(self.enabled) is not bool:
+            raise ValueError("Stabilization must be on or off.")
+
+
+STROKE_PROFILES = ("Even", "Slit", "Tapered", "Variable width", "Comet", "Twin rail", "Dotted")
+OUTLINE_MOTION = ("As drawn", "Ripple", "Breath", "Drift", "Jitter", "Trace on")
+OUTLINE_LIGHT = ("Steady", "Pulse", "Chase", "Flicker", "Spark", "Color sweep")
 LIGHT_SCOPES = ("Effect only", "Shapes & vectors", "Whole frame")
 SUBJECT_RANGES = {
     "search": (10, 300), "max_step": (0, 200), "smoothing": (0, 95),
@@ -230,7 +256,9 @@ OUTLINE_RANGES = {
     "threshold": (1, 100), "blur": (0, 12), "length": (1, 100), "count": (1, 180),
     "depth": (0, 100), "depth_range": (3, 100), "stroke": (10, 400), "alpha": (0, 100),
     "amplitude": (0, 80), "spacing": (2, 90), "speed": (0, 250), "density": (1, 100),
-    "background": (0, 100),
+    "background": (0, 100), "smooth": (0, 5), "profile_amount": (0, 100),
+    "motion_amount": (0, 100), "motion_scale": (1, 12), "light_amount": (0, 100),
+    "light_rate": (0, 250), "light_scale": (1, 12), "echoes": (0, 5), "dash_fill": (10, 95),
 }
 
 
@@ -253,9 +281,24 @@ class OutlineArt:
     density: int = 100
     background: int = 30
     glyphs: str = ".:+=*#"
+    profile: str = "Even"
+    profile_amount: int = 65
+    smooth: int = 0
+    motion: str = "As drawn"
+    motion_amount: int = 45
+    motion_scale: int = 3
+    light_motion: str = "Steady"
+    light_amount: int = 60
+    light_rate: int = 100
+    light_scale: int = 3
+    light_color: str = "#E5B6FF"
+    echoes: int = 2
+    dash_fill: int = 52
 
     def validate(self):
-        check_options(self, {"detector": OUTLINE_DETECTORS, "cues": DEPTH_CUES, "style": OUTLINE_STYLES})
+        check_options(self, {"detector": OUTLINE_DETECTORS, "cues": DEPTH_CUES, "style": OUTLINE_STYLES,
+                             "profile": STROKE_PROFILES, "motion": OUTLINE_MOTION, "light_motion": OUTLINE_LIGHT})
+        check_colors((self.light_color,))
         check_ranges(self, OUTLINE_RANGES)
         if not isinstance(self.glyphs, str) or not 1 <= len(self.glyphs) <= 32 or not self.glyphs.isascii() or not self.glyphs.isprintable():
             raise ValueError("Use 1 to 32 printable ASCII glyphs.")

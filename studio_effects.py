@@ -9,13 +9,14 @@ import cv2
 import numpy as np
 
 from creative_settings import (
-    COLLAGE, CONTOURS, SOFT_ASCII, TORUS, AsciiArt, CollageArt, FinishArt, OutlineArt, SoftAscii, SubjectMotion, TorusArt, read_collage,
+    COLLAGE, CONTOURS, CRT, ETHEREAL, SOFT_ASCII, TORUS, AsciiArt, CollageArt, FinishArt, OutlineArt, SoftAscii, SubjectMotion, TemporalArt, TorusArt, read_collage,
 )
-from look_art import DitherArt, PatchArt, SceneArt
+from look_art import CRTArt, DitherArt, EtherealArt, GlobalDitherArt, PatchArt, SceneArt, VectorArt
 from tracked_dither import TrackedDither
 from dots_effect import DOTS, DotsSettings, blend
 from graphics_settings import ASCII, CLEAN, NETWORK, VECTORS, WORDS, Graphics
 from nexus_finish import finish_frame
+from nexus_temporal import adaptive_weight
 from nexus_paths import keep_path, stroke
 from scene_effects import ARCHIVE, CCTV, POETIC, SCENE_MODES, THERMAL, WEB
 
@@ -62,6 +63,11 @@ class Look:
     scene_art: SceneArt = field(default_factory=SceneArt)
     subject_tracker: str = "CSRT"
     subject_motion: SubjectMotion = field(default_factory=SubjectMotion)
+    vector_art: VectorArt = field(default_factory=VectorArt)
+    crt: CRTArt = field(default_factory=CRTArt)
+    ethereal: EtherealArt = field(default_factory=EtherealArt)
+    temporal: TemporalArt = field(default_factory=TemporalArt)
+    global_dither: GlobalDitherArt = field(default_factory=GlobalDitherArt)
 
     def validate(self):
         if self.mode not in MODES or self.quality not in QUALITY:
@@ -95,7 +101,9 @@ class Look:
         for value, kind in ((self.ascii_art, AsciiArt), (self.soft_ascii, SoftAscii),
                             (self.outline_art, OutlineArt), (self.collage_art, CollageArt),
                             (self.finish, FinishArt), (self.torus, TorusArt), (self.dither_art, DitherArt),
-                            (self.patch_art, PatchArt), (self.scene_art, SceneArt), (self.subject_motion, SubjectMotion)):
+                            (self.patch_art, PatchArt), (self.scene_art, SceneArt), (self.subject_motion, SubjectMotion),
+                            (self.vector_art, VectorArt), (self.crt, CRTArt), (self.ethereal, EtherealArt),
+                            (self.temporal, TemporalArt), (self.global_dither, GlobalDitherArt)):
             if not isinstance(value, kind):
                 raise ValueError("Invalid creative look settings.")
             value.validate()
@@ -120,7 +128,12 @@ SCENE_LOOKS = {
                      graphics=Graphics(marks="None"), ascii_art=AsciiArt(algorithm="Off")),
     TORUS: Look(TORUS, tint="#83F5DC", min_boxes=0, links=False, labels=False,
                 finish=FinishArt(glow=64, glow_threshold=18, glow_radius=8)),
-    CONTOURS: Look(CONTOURS, 100, 8, "#A3F7E9", min_boxes=0, links=False, labels=False),
+    CRT: Look(CRT, tint="#FFB458", min_boxes=0, links=False, labels=False),
+    ETHEREAL: Look(ETHEREAL, tint="#C3F4FF", min_boxes=0, max_boxes=6, links=False, labels=False,
+                   graphics=Graphics(detector="People", interval=8, max_size=9500, confidence=45),
+                   temporal=TemporalArt(enabled=True, hold=12)),
+    CONTOURS: Look(CONTOURS, 100, 8, "#A3F7E9", min_boxes=0, links=False, labels=False,
+                   temporal=TemporalArt(enabled=True)),
     COLLAGE: Look(COLLAGE, 100, 9, "#B8CFED", max_boxes=27),
     CCTV: Look(CCTV, 100, 9, "#B8CFED", max_boxes=27),
     WEB: Look(WEB, 100, 20, "#66E8EF", max_boxes=49),
@@ -135,6 +148,16 @@ PRESETS = {
     "Soft ASCII · Bright halftone": replace(SCENE_LOOKS[SOFT_ASCII], dots=DotsSettings(
         size=13, hide_shadows=87, brightness=57, contrast=100)),
     **SCENE_LOOKS,
+    "CRT · Ice tube": replace(SCENE_LOOKS[CRT], crt=CRTArt(palette="Ice blue", streak=54, scanlines=74)),
+    "Ethereal · Face aura": replace(SCENE_LOOKS[ETHEREAL], tint="#FFC4E8",
+        graphics=Graphics(detector="Faces", interval=5, max_size=9500, confidence=38),
+        ethereal=EtherealArt(matte="Soft aura", secondary="#B28BFF", spread=119, rim=35, inner=48)),
+    "Vectors · Comet rails": replace(SCENE_LOOKS[VECTORS], vector_art=VectorArt(
+        profile="Comet", geometry="Curved", heads="Repeating", head_count=3, head_size=17),
+        finish=FinishArt(width=145, glow=55, glow_threshold=18)),
+    "Outline · Electric chase": replace(SCENE_LOOKS[CONTOURS], outline_art=OutlineArt(
+        style="Sharp", motion="Ripple", motion_amount=18, profile="Variable width", light_motion="Chase"),
+        finish=FinishArt(width=125, glow=58, glow_threshold=15)),
     "Torus · Ember ribbons": replace(SCENE_LOOKS[TORUS], torus=TorusArt(
         palette="Ember", seed=411, twist=-2, groups=5, lobes=5, deform=58, strands=52, backdrop=0)),
     "Torus · Ice halo": replace(SCENE_LOOKS[TORUS], torus=TorusArt(
@@ -180,7 +203,9 @@ def decode_preset_look(data):
             fields["graphics"] = Graphics(**fields["graphics"])
         for key, kind in (("ascii_art", AsciiArt), ("soft_ascii", SoftAscii), ("outline_art", OutlineArt),
                           ("finish", FinishArt), ("torus", TorusArt), ("dither_art", DitherArt),
-                          ("patch_art", PatchArt), ("scene_art", SceneArt), ("subject_motion", SubjectMotion)):
+                          ("patch_art", PatchArt), ("scene_art", SceneArt), ("subject_motion", SubjectMotion),
+                          ("vector_art", VectorArt), ("crt", CRTArt), ("ethereal", EtherealArt),
+                          ("temporal", TemporalArt), ("global_dither", GlobalDitherArt)):
             if key in fields:
                 if not isinstance(fields[key], dict):
                     raise ValueError("Invalid creative look settings.")
@@ -231,7 +256,7 @@ def valid_quad(quad):
             and cv2.isContourConvex(quad) and cv2.contourArea(quad, oriented=True) >= 25)
 
 
-def surface_frames(capture, corners, max_tracking_edge=960):
+def surface_frames(capture, corners, max_tracking_edge=960, temporal=None):
     """Track a planar patch using optical flow and a robust perspective fit."""
     ok, frame = capture.read()
     if not ok:
@@ -264,6 +289,7 @@ def surface_frames(capture, corners, max_tracking_edge=960):
     if points is None or len(points) < 8:
         raise ValueError("This surface needs more visible texture. Choose a larger textured area.")
     reference = points.copy()
+    stable, missed = origin.copy(), 0
     yield frame, origin / factors
 
     while True:
@@ -299,6 +325,14 @@ def surface_frames(capture, corners, max_tracking_edge=960):
             previous = current
             if quad is None:
                 points = None
+        if temporal is not None and temporal.enabled:
+            if quad is None:
+                missed += 1
+            else:
+                gap = np.linalg.norm(quad-stable,axis=1).mean()
+                stable += (quad-stable)*adaptive_weight(temporal,gap,max(3.,.015*min(size)))
+                missed = 0
+            quad = stable if missed <= temporal.hold else None
         yield frame, None if quad is None else quad / factors
 
 
@@ -320,12 +354,12 @@ class Effect:
             self.art = cv2.resize(pixels, None, fx=scale, fy=scale,
                                   interpolation=cv2.INTER_AREA) if scale < 1 else pixels
 
-    def apply(self, frame, quad, planar):
+    def apply(self, frame, quad, planar, sample=None):
         settings = self.look.finish
         if not settings.lighting:
-            self.paint(frame, quad, planar)
+            self.paint(frame, quad, planar, sample)
         elif settings.scope == "Whole frame":
-            self.paint(frame, quad, planar)
+            self.paint(frame, quad, planar, sample)
             frame[:] = finish_frame(frame, frame, settings)
         elif quad is None or not self.look.opacity:
             self.paint(frame, quad, planar)
@@ -340,10 +374,11 @@ class Effect:
             if right > left and bottom > top:
                 roi = frame[top:bottom, left:right]
                 source = roi.copy()
-                self.paint(roi, quad-np.float32((left, top)), planar)
+                source_sample = sample[top:bottom,left:right] if sample is not None else None
+                self.paint(roi, quad-np.float32((left, top)), planar, source_sample)
                 roi[:] = finish_frame(roi, source, settings, frame_short=short)
 
-    def paint(self, frame, quad, planar):
+    def paint(self, frame, quad, planar, sample=None):
         mode = self.look.mode
         if quad is None:
             if mode == OUTLINE and self.look.patch_art.lost_notice:
@@ -414,6 +449,7 @@ class Effect:
             return
 
         # Rectify only the selected patch for perspective-stable texture coordinates.
+        patch_source = region if sample is None else sample[top:bottom,left:right]
         if planar:
             if self.patch_size is None:
                 a, b, c, d = local
@@ -423,10 +459,10 @@ class Effect:
             patch_w, patch_h = self.patch_size
             rectangle = box_corners((0, 0, patch_w - 1, patch_h - 1))
             forward = cv2.getPerspectiveTransform(local, rectangle)
-            patch = cv2.warpPerspective(region, forward, (patch_w, patch_h),
+            patch = cv2.warpPerspective(patch_source, forward, (patch_w, patch_h),
                                         borderMode=cv2.BORDER_REPLICATE)
         else:
-            patch = region.copy() if mode == SIGNAL and finish.styled_lines else region
+            patch = patch_source.copy() if patch_source is region and mode == SIGNAL and finish.styled_lines else patch_source
         styled = self.texture(patch)
         inverse = cv2.getPerspectiveTransform(rectangle, local) if planar else None
         if inverse is not None:

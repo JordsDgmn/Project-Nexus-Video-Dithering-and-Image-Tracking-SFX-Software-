@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from dither import BAYER
 from graphics_settings import ASCII, VECTORS, Graphics, TEXT_FIELDS
+from look_art import VectorArt
 from nexus_paths import animated_path, ellipse, keep_path, rectangle, stroke
 
 
@@ -27,6 +28,7 @@ FAMILIES = {
     "Impact": ("impact.ttf",)*4,
 }
 DEFAULT_TEXT = Graphics()
+DEFAULT_VECTOR = VectorArt()
 
 
 @lru_cache(maxsize=32)
@@ -294,6 +296,7 @@ def paint_graphics(frame, tracks, look, index, fps=30, rendered_ascii=None):
                 draw_link(image, tracks[a].position, tracks[b].position, tint, config.line_style,
                           weight, phase, finish.pixels(0))
 
+    styled_vector = look.vector_art != DEFAULT_VECTOR
     text = assigned_labels(tracks, config)
     ordered = config.label_source == "Custom" and config.text_order != "Track ID"
     occupied = []
@@ -304,7 +307,11 @@ def paint_graphics(frame, tracks, look, index, fps=30, rendered_ascii=None):
         if look.mode == VECTORS and len(track.trail) > 2 and config.vector_gain:
             delta = (track.trail[-1] - track.trail[-3]) * (config.vector_gain / 45)
             if keep_path(track.id*11+1, finish.density) and np.linalg.norm(delta) > 1.5:
-                if animate:
+                if styled_vector:
+                    animated_path(image, track.position, track.position + delta, tint, path_width,
+                                  config, t, track.id, density=finish.density, fixed_width=bool(finish.width),
+                                  design=look.vector_art)
+                elif animate:
                     animated_path(image, track.position, track.position + delta, tint, path_width,
                                   config, t, track.id, arrow=True, density=finish.density,
                                   fixed_width=bool(finish.width))

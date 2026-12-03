@@ -51,6 +51,7 @@ class PersonModel(MPPersonDet):
 class SemanticDetector:
     def __init__(self):
         self.models = {}
+        self.mattes = {}
 
     def cascade(self, name):
         if name not in self.models:
@@ -82,7 +83,8 @@ class SemanticDetector:
             self.models[key] = factory(modelPath=str(path))
         return self.models[key]
 
-    def boxes(self, image, gray, settings, limit):
+    def boxes(self, image, gray, settings, limit, silhouette=False, stable=False):
+        self.mattes.clear()
         name = settings.detector
         if name in CASCADE_DETECTORS:
             return self.cascades(gray, name, settings.confidence)
@@ -96,10 +98,35 @@ class SemanticDetector:
         people = person.infer(image)
         if name == "People":
             boxes = []
-            for target in people[:limit]:
+            for index, target in enumerate(people[:limit]):
                 x, y = target[4:6]
                 radius = float(np.linalg.norm(target[4:6] - target[6:8]))
-                boxes.append((x-radius*.58, y-radius, 1.16*radius, 2*radius))
+                half_width = radius*(.88 if stable and silhouette else .58)
+                fallback = (x-half_width,y-radius,2*half_width,2*radius)
+                if silhouette and index < 3 and 8 < radius < max(gray.shape)*1.5:
+                    if x+radius > 0 and x-radius < gray.shape[1] and y+radius > 0 and y-radius < gray.shape[0]:
+                        pose = self.model("Body pose", MPPose, "pose_estimation_mediapipe_2023mar.onnx")
+                        pose.conf_threshold = confidence
+                        result = pose.infer(image, target.copy())
+                        if result is not None and result[3].shape == gray.shape:
+                            mask = result[3]
+                            if stable:
+                                bx,by = max(0,round(x-half_width)),max(0,round(y-radius))
+                                right,bottom = min(gray.shape[1],round(x+half_width)),min(gray.shape[0],round(y+radius))
+                                bw,bh = right-bx,bottom-by
+                            else:
+                                bx,by,bw,bh = cv2.boundingRect(mask)
+                            crop = mask[by:by+bh,bx:bx+bw]
+                            if min(bw,bh)>=5 and np.count_nonzero(crop)>25:
+                                boxes.append((bx,by,bw,bh))
+                                self.mattes[bx+bw/2,by+bh/2] = crop.copy()
+                                continue
+                if stable and silhouette:
+                    left,top,w,h = fallback
+                    bx,by = max(0,round(left)),max(0,round(top))
+                    right,bottom = min(gray.shape[1],round(left+w)),min(gray.shape[0],round(top+h))
+                    fallback = (bx,by,right-bx,bottom-by)
+                boxes.append(fallback)
             return boxes
 
         pose = self.model("Feet", MPPose, "pose_estimation_mediapipe_2023mar.onnx")

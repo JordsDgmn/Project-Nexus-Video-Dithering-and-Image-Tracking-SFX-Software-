@@ -1,0 +1,143 @@
+"""CPU CRT emulation with a bounded, causal frame history."""
+
+from collections import deque
+from functools import lru_cache
+
+import cv2
+import numpy as np
+
+
+CRT_TAPS = 12
+PALETTES = {
+    "Solar phosphor": ((0, 0, 0), (31, 13, 13), (115, 23, 61), (230, 53, 160),
+                      (255, 74, 22), (255, 199, 21), (255, 255, 171), (255, 255, 250)),
+    "Amber": ((0, 0, 0), (83, 19, 2), (241, 105, 8), (255, 230, 145), (255, 255, 238)),
+    "Green": ((0, 0, 0), (3, 47, 30), (27, 162, 67), (171, 255, 155), (243, 255, 223)),
+    "Ice blue": ((0, 0, 0), (19, 21, 82), (45, 94, 194), (145, 222, 255), (243, 255, 255)),
+}
+
+
+class CRTFrames:
+    def __init__(self):
+        self.frames = deque(maxlen=CRT_TAPS)
+
+    def clear(self):
+        self.frames.clear()
+
+    def push(self, frame):
+        h, w = frame.shape[:2]
+        scale = min(1., 448/max(w, h))
+        size = max(1, round(w*scale)), max(1, round(h*scale))
+        small = cv2.resize(frame, size, interpolation=cv2.INTER_AREA) if scale < 1 else frame
+        self.frames.append(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
+
+    def ghost(self, settings):
+        current = self.frames[-1]
+        if not settings.persistence or len(self.frames) < 2:
+            return np.zeros_like(current)
+        trail = np.zeros_like(current)
+        decay = .49 + .49*settings.persistence/100
+        gain = settings.persistence/100
+        for i, sample in enumerate(reversed(tuple(self.frames)[:-1]), 1):
+            light = cv2.convertScaleAbs(sample, alpha=gain * decay**i)
+            cv2.max(trail, light, dst=trail)
+        return trail
+
+
+@lru_cache(maxsize=6)
+def palette_lut(name):
+    stops = np.array(PALETTES[name], dtype=np.float32)[:, ::-1]
+    return np.uint8(np.column_stack([np.interp(np.arange(256), np.linspace(0, 255, len(stops)), channel)
+                                     for channel in stops.T]))
+
+
+@lru_cache(maxsize=8)
+def phosphor_gate(threshold, contrast, exposure):
+    cutoff = threshold/100
+    x = (np.arange(256, dtype=np.float32)/255-cutoff)/max(.05, 1-cutoff)
+    x = np.maximum(x, 0)**(1.5*100/contrast)
+    return np.uint8(np.clip(x*exposure*2.55, 0, 255))
+
+
+@lru_cache(maxsize=8)
+def edge_falloff(w, h):
+    y, x = np.ogrid[-1:1:h*1j, -1:1:w*1j]
+    return np.float32(np.minimum(1., (x*x+y*y)*.47))
+
+
+def smear(field, distance, angle):
+    if distance <= 1:
+        return field
+    h, w = field.shape
+    rotation = cv2.getRotationMatrix2D((w/2, h/2), angle, 1)
+    if angle:
+        field = cv2.warpAffine(field, rotation, (w,h), borderMode=cv2.BORDER_REPLICATE)
+    field = cv2.blur(field, (distance, 1), anchor=(distance-1, 0))
+    return cv2.warpAffine(field, cv2.invertAffineTransform(rotation), (w,h),
+                          borderMode=cv2.BORDER_REPLICATE) if angle else field
+
+
+def render_crt(frame, look, history, index, fps):
+    spec = look.crt
+    h, w = frame.shape[:2]
+    scale = min(1., 960/max(w,h))
+    size = max(1,round(w*scale)), max(1,round(h*scale))
+    source = cv2.resize(frame, size, interpolation=cv2.INTER_AREA) if scale < 1 else frame
+    width, height = size
+    gray = cv2.cvtColor(source, cv2.COLOR_BGR2GRAY)
+    gate = phosphor_gate(spec.threshold, spec.contrast, spec.exposure)
+    core = cv2.LUT(gray, gate)
+    if history is not None and history.frames and spec.persistence:
+        trail_gate = phosphor_gate(max(0, spec.threshold-9), spec.contrast, spec.exposure)
+        trails = cv2.LUT(history.ghost(spec), trail_gate)
+        trails = cv2.resize(trails, size, interpolation=cv2.INTER_LINEAR)
+    else:
+        trails = np.zeros_like(core)
+    halo = cv2.max(core, trails)
+    if spec.streak and spec.length:
+        length = max(2, round(width * spec.length / 560))
+        direction = smear(halo, length, spec.angle)
+        halo = cv2.addWeighted(halo, .64, direction, spec.streak/100, 0)
+    sigma = max(.45, spec.radius*min(size)/540)
+    if spec.bloom:
+        spread = cv2.GaussianBlur(halo, (0, 0), sigma)
+        halo = cv2.addWeighted(halo, .65, spread, spec.bloom/78, 0)
+    drive = cv2.max(core, cv2.addWeighted(core, .18, halo, .93, 0))
+    if spec.palette == "Source color":
+        emissive = cv2.multiply(source, cv2.merge((drive, drive, drive)), scale=1/167)
+    else:
+        emissive = palette_lut(spec.palette)[drive]
+    image = cv2.addWeighted(source, spec.backdrop/100, emissive, 1, 0)
+    if spec.rgb_split:
+        offset = max(1, round(spec.rgb_split*min(size)/640))
+        blue, green, red = cv2.split(image)
+        x = np.arange(width)
+        image = cv2.merge((blue[:, np.minimum(x+offset,width-1)], green, red[:, np.maximum(x-offset,0)]))
+    clock = index / max(1, fps) * look.animation_speed / 100
+    rng = np.random.default_rng(int(clock*30) ^ 48731)
+    if spec.specks:
+        count = max(1, round(width*height/5200*spec.specks/30))
+        x = rng.integers(0, width, count)
+        y = rng.integers(0, height, count)
+        image[y, x] = np.maximum(image[y, x], rng.integers(38, 170, (count,3),dtype=np.uint8))
+    if spec.scanlines:
+        pitch = max(2, round(spec.pitch*min(size)/480))
+        rows = (np.arange(height) + int(clock*14)) % pitch == pitch-1
+        image[rows] = cv2.convertScaleAbs(image[rows], alpha=1-spec.scanlines*.008) if rows.any() else image[rows]
+    if spec.mask:
+        for channel in range(3):
+            other = np.arange(width) % 3 != channel
+            image[:,other,channel] = np.uint8(image[:,other,channel]*(1-spec.mask*.004))
+    if spec.grain or spec.vignette:
+        field = image.astype(np.float32)
+        if spec.vignette:
+            field *= (1-edge_falloff(width,height)*spec.vignette/100)[:, :, None]
+        if spec.grain:
+            field += rng.uniform(-spec.grain*.12, spec.grain*.12, (height, width, 1)).astype(np.float32)
+        image = np.uint8(np.clip(field, 0, 255))
+    if spec.jitter:
+        shift = round(np.sin(clock*19.1) * spec.jitter * min(size)/540)
+        if shift:
+            image = cv2.warpAffine(image, np.float32(((1,0,shift),(0,1,0))), size,
+                                   borderMode=cv2.BORDER_REPLICATE)
+    return cv2.resize(image, (w,h), interpolation=cv2.INTER_LINEAR) if scale < 1 else image

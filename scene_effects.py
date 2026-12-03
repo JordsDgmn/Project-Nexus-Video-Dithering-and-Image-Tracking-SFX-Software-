@@ -9,7 +9,9 @@ import numpy as np
 
 from ascii_art import render_ascii
 from collage_art import CollageMedia, format_text, render_collage
-from creative_settings import COLLAGE, CONTOURS, SOFT_ASCII, TORUS
+from creative_settings import COLLAGE, CONTOURS, CRT, ETHEREAL, SOFT_ASCII, TORUS
+from crt_art import render_crt
+from ethereal_art import render_ethereal
 from soft_ascii import SoftAsciiRenderer
 from outline_art import render_outline
 from blob_detection import BlobTracker, Region
@@ -17,6 +19,7 @@ from graphic_looks import (assigned_labels, draw_link, draw_shape, has_custom_ty
                            paint_graphics, put_label, visible_label)
 from graphics_settings import ASCII, GRAPHIC_MODES, Graphics
 from nexus_finish import finish_frame
+from nexus_temporal import adaptive_weight
 from nexus_paths import ellipse, keep_path, rectangle, stroke
 from torus_art import render_torus
 
@@ -26,7 +29,7 @@ WEB = "Signal web"
 ARCHIVE = "Amber archive"
 THERMAL = "Thermal scan"
 POETIC = "Poetic traces"
-SCENE_MODES = (*GRAPHIC_MODES, CONTOURS, TORUS, CCTV, COLLAGE, WEB, ARCHIVE, THERMAL, POETIC)
+SCENE_MODES = (*GRAPHIC_MODES, CONTOURS, TORUS, CRT, ETHEREAL, CCTV, COLLAGE, WEB, ARCHIVE, THERMAL, POETIC)
 PHRASES = (
     "A trace of motion", "The light moves on", "Still in view",
     "Where the frame ends", "A moment held", "Between two signals",
@@ -55,6 +58,12 @@ class Point:
     smooth: np.ndarray
     size: float
     trail: deque
+    missed: int = 0
+
+
+def wants_body_matte(look):
+    return (look is not None and look.mode == ETHEREAL and look.graphics.detector == "People"
+            and look.ethereal.matte == "Body silhouette")
 
 
 class SceneTracker:
@@ -71,6 +80,7 @@ class SceneTracker:
 
     def configure(self, density, look):
         self.config = look.graphics if look is not None else Graphics()
+        self.silhouette = wants_body_matte(look)
         self.limit = look.max_boxes if look is not None else 9 + density * 2
         self.minimum = look.min_boxes if look is not None else min(12, self.limit)
         self.response = look.tracking_speed if look is not None else 65
@@ -79,18 +89,34 @@ class SceneTracker:
         self.spacing = max(6, min(38 - density, round(105 / self.limit ** .5)))
         self.points = self.points[:self.limit]
 
-    def update(self, frame):
+    @property
+    def mattes(self):
+        return self.blobs.mattes if self.blobs is not None else None
+
+    def update(self, frame, continuity=None):
         height, width = frame.shape[:2]
         scale = min(1., 640 / max(height, width))
         size = (max(1, round(width * scale)), max(1, round(height * scale)))
         image = cv2.resize(frame, size, interpolation=cv2.INTER_AREA) if size != (width, height) else frame
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         inverse = np.float32((width / size[0], height / size[1]))
+        steady = continuity.options if continuity is not None else None
+        if continuity is not None and continuity.motion.cut:
+            self.points.clear()
+            self.previous = None
+            self.last_detection = -1000
+            self.crop_ids[:] = [None,None]
+            if self.blobs is not None:
+                self.blobs.blobs.clear()
+                self.blobs.mattes.clear()
+                self.blobs.previous = None
+                self.blobs.last_detection = -1000
+                self.blobs.scan_count = 0
         if self.config.detector != "Features":
             if self.blobs is None:
                 self.blobs = BlobTracker()
             return [transform_track(region, inverse) for region in
-                    self.blobs.update(gray, self.config, self.limit, self.response, image)]
+                    self.blobs.update(gray, self.config, self.limit, self.response, image, self.silhouette, continuity)]
 
         if self.points and self.previous is not None:
             positions = np.float32([point.position for point in self.points]).reshape(-1, 1, 2)
@@ -104,9 +130,24 @@ class SceneTracker:
                             self.points, moved[:, 0], (error < 1.65) & good.ravel() & status.ravel()):
                         if valid and 3 <= target[0] < size[0] - 3 and 3 <= target[1] < size[1] - 3:
                             point.position = target
-                            point.smooth = self.alpha * target + (1 - self.alpha) * point.smooth
+                            point.missed = 0
+                            gain = self.alpha if steady is None else adaptive_weight(
+                                steady,np.linalg.norm(target-point.smooth),4.5)
+                            point.smooth = gain*target + (1-gain)*point.smooth
                             point.trail.append(point.smooth.copy())
                             survivor.append(point)
+            if steady is not None and steady.hold:
+                ids = {point.id for point in survivor}
+                for point in self.points:
+                    if point.id in ids or point.missed >= steady.hold:
+                        continue
+                    estimate = continuity.motion.move((point.position/size)[None])[0] * size
+                    if 3 <= estimate[0] < size[0]-3 and 3 <= estimate[1] < size[1]-3:
+                        point.missed += 1
+                        point.smooth += np.float32(estimate-point.position)
+                        point.position = np.float32(estimate)
+                        point.trail.append(point.smooth.copy())
+                        survivor.append(point)
             self.points = survivor
 
         if self.count - self.last_detection >= self.reseed_interval and len(self.points) < self.limit:
@@ -260,7 +301,18 @@ def crop_windows(image, source, tracks, tone, font, unit, anchors, finish):
         label(image, f"DETAIL / {identity:03d}", (x + 2, y - 5), tone, font, chip=True)
 
 
-def paint_scene(frame, tracks, look, index, fps, crop_ids=None, media=None, soft=None):
+def paint_scene(frame, tracks, look, index, fps, crop_ids=None, media=None, soft=None, *, crt=None, mattes=None, continuity=None):
+    if look.mode in (CRT, ETHEREAL):
+        if not look.opacity:
+            return frame
+        if look.mode == CRT:
+            image = render_crt(continuity.tone(frame) if continuity else frame, look, crt, index, fps)
+        else:
+            stable_matte = continuity.matte() if continuity is not None and wants_body_matte(look) else None
+            image = render_ethereal(frame, tracks, look, index, fps, mattes, stable_matte)
+        alpha = look.opacity/100
+        image = image if alpha == 1 else cv2.addWeighted(image, alpha, frame, 1-alpha, 0)
+        return finish_frame(image, frame, look.finish)
     if look.mode == TORUS and look.opacity:
         background = cv2.convertScaleAbs(frame, alpha=look.torus.backdrop/100)
         layer = render_torus(frame, look, index, fps, tracks)
@@ -269,24 +321,26 @@ def paint_scene(frame, tracks, look, index, fps, crop_ids=None, media=None, soft
         lit = finish_frame(image, reference, look.finish)
         return lit if look.opacity == 100 else cv2.addWeighted(lit, look.opacity/100, frame, 1-look.opacity/100, 0)
     shapes = [] if look.finish.lighting and look.finish.scope == "Shapes & vectors" else None
-    image = paint_base(frame, tracks, look, index, fps, crop_ids, media, soft, shapes)
+    image = paint_base(frame, tracks, look, index, fps, crop_ids, media, soft, shapes, continuity)
     return finish_frame(image, shapes[0] if shapes else frame, look.finish)
 
 
-def paint_base(frame, tracks, look, index, fps, crop_ids, media, soft, shapes=None):
+def paint_base(frame, tracks, look, index, fps, crop_ids, media, soft, shapes=None, continuity=None):
     if not look.opacity:
         return frame
     if look.mode in GRAPHIC_MODES:
+        source = continuity.tone(frame) if continuity and look.mode in (ASCII, SOFT_ASCII) else frame
         if look.mode == SOFT_ASCII:
-            ascii_image = (soft if soft is not None else SoftAsciiRenderer(look)).frame(frame)
+            ascii_image = (soft if soft is not None else SoftAsciiRenderer(look)).frame(source)
         else:
-            ascii_image = render_ascii(frame, look, index, fps) if look.mode == ASCII else None
+            ascii_image = render_ascii(source, look, index, fps) if look.mode == ASCII else None
         if shapes is not None and ascii_image is not None:
             alpha = look.opacity/100
             shapes.append(ascii_image.copy() if alpha == 1 else cv2.addWeighted(ascii_image, alpha, frame, 1-alpha, 0))
         return paint_graphics(frame, tracks, look, index, fps, ascii_image)
     if look.mode == CONTOURS:
-        image = render_outline(frame, look, index, fps)
+        paths = continuity.outline.paths(frame, look.temporal.confirm) if continuity is not None else None
+        image = render_outline(frame, look, index, fps, paths)
         alpha = look.opacity / 100
         if shapes is not None:
             dim = cv2.convertScaleAbs(frame, alpha=1-look.outline_art.background/100)

@@ -5,29 +5,31 @@ import tkinter as tk
 from tkinter import colorchooser, filedialog, ttk
 
 from creative_panel import MODES as CREATIVE_MODES, TITLES, CreativePanel
-from creative_settings import CONTOURS, FINISH_RANGES, LIGHT_SCOPES, SUBJECT_RANGES, TORUS
+from creative_settings import (CONTOURS, CRT, ETHEREAL, FINISH_RANGES, LIGHT_SCOPES, STROKE_PROFILES,
+                               SUBJECT_RANGES, TEMPORAL_RANGES, TORUS)
 from dots_effect import DOTS
 from dots_panel import DotsPanel
 from graphics_settings import (
-    DETECTORS, GRAPHIC_MODES, LINES, MARKS, PATH_MOTIONS, SHAPES, TEXT_SOURCES,
+    DETECTORS, GRAPHIC_MODES, LINES, MARKS, PATH_MOTIONS, SHAPES, TEXT_SOURCES, VECTORS,
     TEXT_ALIGN, TEXT_CASES, TEXT_FIELDS, TEXT_FONTS, TEXT_ORDERS, TEXT_SPLITS, TEXT_STYLES,
 )
 from look_art import (DITHER_COLORS, DITHER_RANGES, OUTLINE_SHAPES, PATCH_BLENDS, PATCH_RANGES,
-                      SAMPLERS, SCENE_LINKS, SCENE_RANGES, SCENE_SHAPES, SCREENS)
+                      SAMPLERS, SCENE_LINKS, SCENE_RANGES, SCENE_SHAPES, SCREENS,
+                      VECTOR_GEOMETRY, VECTOR_HEADS, VECTOR_RANGES, VECTOR_TIPS)
 from nexus_detection import COLOR_BANDS, COLOR_DETECTORS, POSE_DETECTORS, SEMANTIC_DETECTORS
 from scene_effects import SCENE_MODES
 from studio_effects import ARTWORK, AUTO, DITHER, MOSAIC, OUTLINE, SIGNAL, SUBJECT
 
 
-TRACKING_MODES = tuple(mode for mode in SCENE_MODES if mode != CONTOURS)
-LINELESS_MODES = (DOTS, DITHER, MOSAIC, ARTWORK)
+TRACKING_MODES = tuple(mode for mode in SCENE_MODES if mode not in (CONTOURS, CRT))
+LINELESS_MODES = (DOTS, CRT, DITHER, MOSAIC, ARTWORK)
 PATCH_MODES = {
     MOSAIC: ("Pixels", ("sampler", "pixel_aspect", "tint_mix")),
     SIGNAL: ("Signal", ("edge_threshold", "edge_strength", "grid_strength", "horizontal", "vertical", "scanlines")),
     OUTLINE: ("Tracking outline", ("outline_shape", "lost_notice")),
     ARTWORK: ("Overlay", ("art_blend", "art_scale", "art_rotation", "art_x", "art_y", "art_mirror")),
 }
-SCENE_STYLE_MODES = tuple(mode for mode in TRACKING_MODES if mode not in (*GRAPHIC_MODES, TORUS))
+SCENE_STYLE_MODES = tuple(mode for mode in TRACKING_MODES if mode not in (*GRAPHIC_MODES, TORUS, ETHEREAL))
 
 
 class ControlsWindow(tk.Toplevel):
@@ -144,7 +146,7 @@ class GraphicsPanel(ControlsWindow):
     @staticmethod
     def values(look):
         common = {} if look.mode == DOTS else {"opacity": look.opacity}
-        if look.mode not in (DOTS, ARTWORK):
+        if look.mode not in (DOTS, CRT, ARTWORK):
             common["tint"] = look.tint
         if look.mode in (DITHER, MOSAIC, SIGNAL):
             common["detail"] = look.detail
@@ -166,13 +168,17 @@ class GraphicsPanel(ControlsWindow):
             del finish["width"], finish["density"]
         mode = look.mode
         specific = {}
-        if mode == DITHER:
+        if mode == VECTORS:
+            specific = {"vector_"+key: val for key, val in asdict(look.vector_art).items()}
+        elif mode == DITHER:
             specific = {"dither_"+key: val for key, val in asdict(look.dither_art).items()}
         elif mode in PATCH_MODES:
             specific = {"patch_"+key: getattr(look.patch_art, key) for key in PATCH_MODES[mode][1]}
         elif mode in SCENE_STYLE_MODES:
             specific = {"scene_"+key: val for key, val in asdict(look.scene_art).items()}
-        return {**common, **graphic, **finish, **specific}
+        stability = {"stable_"+key: val for key, val in asdict(look.temporal).items()}
+        global_dither = {"global_"+key: val for key, val in asdict(look.global_dither).items()}
+        return {**common, **graphic, **finish, **specific, **stability, **global_dither}
 
     def clear_tabs(self):
         if self.look_panel is not None:
@@ -211,9 +217,13 @@ class GraphicsPanel(ControlsWindow):
         if self.mode in GRAPHIC_MODES:
             self.marks(self.page("Marks & links"))
             self.motion_page(self.page("Line motion"))
+        if self.mode == VECTORS:
+            self.vector_page(self.page("Vector design"))
         if self.mode in (*GRAPHIC_MODES, *SCENE_STYLE_MODES):
             self.text(self.page("Text"))
         self.lighting(self.page("Lighting"))
+        self.stability_page(self.page("Stability"))
+        self.global_dither_page(self.page("Global dither"))
         if self.mode in TRACKING_MODES or self.mode in PATCH_MODES or self.mode == DITHER:
             self.detector_page(self.page("Detector"))
         if self.mode == DITHER:
@@ -264,6 +274,43 @@ class GraphicsPanel(ControlsWindow):
         self.color_field(tab, 10, "Duotone highlight", "dither_light_color")
         self.note(tab, 11, "Auto cell size uses Pattern size on Appearance. In Tint mode the Effect tint controls color. "
                            "Drag a subject box on frame one, then press Play preview.")
+
+    def stability_page(self, tab):
+        self.toggle(tab, 0, "Stabilize across frames", "stable_enabled")
+        for row, (key, label) in enumerate((
+                ("strength", "Smoothing %"), ("response", "Motion response %"),
+                ("hold", "Hold missing (frames)"), ("confirm", "Confirm after scans")), 1):
+            self.slider(tab, row, label, "stable_"+key, *TEMPORAL_RANGES[key])
+        if self.mode == CONTOURS:
+            self.slider(tab, 5, "Outline scan every (frames)", "stable_outline_interval",
+                        *TEMPORAL_RANGES["outline_interval"])
+        self.note(tab, 6, "Smoothing dampens small changes. Raise Motion response to follow fast movement "
+                          "more closely. Hold carries a target through short misses. Confirm filters brief "
+                          "detections in contour and blob-based looks. Intentional animation keeps playing.")
+
+    def global_dither_page(self, tab):
+        self.toggle(tab, 0, "Enable global dither", "global_enabled")
+        self.slider(tab, 1, "Overlay opacity %", "global_opacity", 0, 100)
+        pages = ttk.Notebook(tab)
+        pages.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(5, 0))
+        pattern = ttk.Frame(pages, padding=8)
+        color = ttk.Frame(pages, padding=8)
+        for panel, name in ((pattern, "Pattern & tone"), (color, "Color")):
+            panel.columnconfigure(1, weight=1)
+            pages.add(panel, text=name)
+        self.select(pattern, 0, "Screen", "global_screen", SCREENS)
+        for row, (key, title) in enumerate((("cell", "Cell size (pixels)"), ("levels", "Tonal levels"),
+                                              ("screen_strength", "Screen strength %"), ("brightness", "Brightness"),
+                                              ("contrast", "Contrast"), ("shadow", "Shadow floor %")), 1):
+            limits = (1, DITHER_RANGES[key][1]) if key == "cell" else DITHER_RANGES[key]
+            self.slider(pattern, row, title, "global_"+key, *limits)
+        self.toggle(pattern, 7, "Invert tones", "global_invert")
+        self.select(color, 0, "Palette", "global_color", DITHER_COLORS)
+        self.color_field(color, 1, "Tint color", "global_tint")
+        self.color_field(color, 2, "Duotone shadow", "global_dark_color")
+        self.color_field(color, 3, "Duotone highlight", "global_light_color")
+        self.note(tab, 3, "Applies to the whole image after the selected look, including any overlay or tracked layers. "
+                          "These settings carry across looks and are saved with presets.")
 
     def patch_page(self, tab):
         fields = {
@@ -342,6 +389,29 @@ class GraphicsPanel(ControlsWindow):
         self.slider(tab, 6, "Vector length %", "vector_gain", 0, 350)
         self.note(tab, 7, "Links per target sets the connection limit for each target. "
                           "Enable links and trails under Advanced → Layers.")
+
+    def vector_page(self, tab):
+        book = ttk.Notebook(tab)
+        book.pack(fill="both", expand=True)
+        shaft, heads = (ttk.Frame(book, padding=9) for _ in range(2))
+        for page, title in ((shaft, "Stroke"), (heads, "Arrowheads")):
+            page.columnconfigure(1, weight=1)
+            book.add(page, text=title)
+        self.select(shaft, 0, "Vector path", "vector_geometry", VECTOR_GEOMETRY)
+        self.select(shaft, 1, "Stroke profile", "vector_profile", STROKE_PROFILES)
+        for row, (key, label) in enumerate((("profile_amount", "Profile strength %"), ("spacing", "Pattern spacing"),
+                                           ("fill", "Slit coverage %")), 2):
+            self.slider(shaft, row, label, "vector_"+key, *VECTOR_RANGES[key])
+        self.note(shaft, 5, "Automatic keeps the look’s path style. The profile describes the stroke along it. "
+                             "Width and density are under Appearance, with animation under Line motion.")
+        self.select(heads, 0, "Place arrowheads", "vector_heads", VECTOR_HEADS)
+        self.select(heads, 1, "Arrowhead style", "vector_tip_style", VECTOR_TIPS)
+        self.toggle(heads, 2, "Reverse arrowhead direction", "vector_reverse")
+        for row, (key, label) in enumerate((("head_position", "Placement along line %"), ("head_count", "Repeat count"),
+                                            ("head_size", "Head length %"), ("head_width", "Head spread %")), 3):
+            self.slider(heads, row, label, "vector_"+key, *VECTOR_RANGES[key])
+        self.note(heads, 7, "Set placement to None for plain streaks. Placement moves the heads inward. Repeat count "
+                             "applies when Repeating is selected. Reverse turns the heads without changing the vector itself.")
 
     def text(self, tab):
         pages = ttk.Notebook(tab)
@@ -432,7 +502,8 @@ class GraphicsPanel(ControlsWindow):
             graphic["custom_text"] = words
         if self.mode == CONTOURS and finish["density"] != look.finish.density:
             values["outline_art"] = replace(look.outline_art, density=100)
-        for prefix, field in (("dither_", "dither_art"), ("patch_", "patch_art"), ("scene_", "scene_art")):
+        for prefix, field in (("dither_", "dither_art"), ("patch_", "patch_art"), ("scene_", "scene_art"),
+                              ("vector_", "vector_art"), ("stable_", "temporal"), ("global_", "global_dither")):
             fields = {key[len(prefix):]: values.pop(key) for key in tuple(values) if key.startswith(prefix)}
             if fields:
                 values[field] = replace(getattr(look, field), **fields)
@@ -452,7 +523,8 @@ class GraphicsPanel(ControlsWindow):
             self.mode = look.mode
             self.add_variables(values)
             self.build_tabs(look)
-            if self.mode != DITHER and selected in ("Appearance", "Lighting"):
+            if (self.mode != DITHER and selected in ("Appearance", "Lighting")
+                    or selected in ("Stability", "Global dither")):
                 for tab in self.tabs.tabs():
                     if self.tabs.tab(tab, "text") == selected:
                         self.tabs.select(tab)

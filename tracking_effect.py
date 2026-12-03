@@ -10,13 +10,16 @@ import cv2
 import numpy as np
 
 from collage_art import CollageMedia
-from creative_settings import SOFT_ASCII
+from creative_settings import CRT, SOFT_ASCII
+from crt_art import CRTFrames
 from soft_ascii import SoftAsciiRenderer
 from dots_effect import DOTS, DotsRenderer
 from graphics_settings import needs_scene_tracks
 from nexus_video import H264Writer, verify_h264
 from scene_effects import SCENE_MODES, SceneTracker, paint_scene, transform_track
 from nexus_finish import finish_frame
+from nexus_temporal import make_continuity
+from tracked_dither import apply_global_dither
 from studio_effects import Effect, QUALITY, box_corners, surface_frames
 from track import tracked_frames
 from subject_layers import SubjectEffects, tracked_subjects
@@ -26,12 +29,12 @@ class Cancelled(Exception):
     pass
 
 
-def decoded_frames(capture, tracker):
+def decoded_frames(capture):
     while True:
         ok, frame = capture.read()
         if not ok:
             break
-        yield frame, tracker.update(frame) if tracker is not None else None
+        yield frame, None
 
 
 def writes_tracking_data(look):
@@ -53,7 +56,9 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
     layers = SubjectEffects(subjects) if subjects else None
     dots = DotsRenderer(look.dots) if is_dots else None
     soft = SoftAsciiRenderer(look) if look.mode == SOFT_ASCII else None
+    crt = CRTFrames() if look.mode == CRT else None
     scene = SceneTracker(look.detail, look) if automatic and has_data else None
+    continuity = make_continuity(look, subjects)
 
     media = CollageMedia()
     capture = cv2.VideoCapture(str(source))
@@ -78,9 +83,9 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
         if subjects:
             tracks = tracked_subjects(capture, subjects, 960)
         elif automatic or is_dots:
-            tracks = decoded_frames(capture, scene)
+            tracks = decoded_frames(capture)
         else:
-            tracks = surface_frames(capture, selection) if planar else tracked_frames(
+            tracks = surface_frames(capture, selection, temporal=look.temporal) if planar else tracked_frames(
                 capture, selection, max_tracking_edge=960, engine=look.subject_tracker
             )
 
@@ -102,6 +107,12 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
                             raise Cancelled
                         if frame.shape[:2] != (height, width):
                             raise ValueError("The video size changed during tracking.")
+                        if continuity is not None:
+                            continuity.push(frame, index, look)
+                        if scene is not None:
+                            region = scene.update(frame, continuity)
+                            if continuity is not None:
+                                continuity.follow_mattes(frame, region, scene, look)
                         quad = None
                         if subjects:
                             for layer_id, box in enumerate(region, 1):
@@ -131,22 +142,33 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
                         else:
                             quad = box_corners(region)
                             rows.writerow((index, "tracked", *region))
+                        if crt is not None:
+                            if continuity is not None and continuity.motion.cut:
+                                crt.clear()
+                            crt.push(frame)
                         if resize:
                             frame = cv2.resize(frame, render_size, interpolation=cv2.INTER_AREA)
                             if quad is not None:
                                 quad = quad * factors
                         if subjects:
-                            frame = layers.apply(frame, region, factors)
+                            frame = layers.apply(frame, region, factors, continuity)
                         elif automatic:
                             region = region or ()
                             if resize:
                                 region = [transform_track(track, factors) for track in region]
                             frame = paint_scene(frame, region, look, index, fps,
-                                                scene.crop_ids if scene is not None else None, media, soft)
+                                                scene.crop_ids if scene is not None else None, media, soft, crt=crt,
+                                                mattes=scene.mattes if scene is not None else None,
+                                                continuity=continuity)
                         elif is_dots:
-                            frame = finish_frame(dots.frame(frame), frame, look.finish)
+                            sample = continuity.tone(frame) if continuity is not None else frame
+                            frame = finish_frame(dots.frame(sample), frame, look.finish)
                         else:
-                            effect.apply(frame, quad, planar)
+                            sample = continuity.tone(frame) if continuity is not None else None
+                            effect.apply(frame, quad, planar, sample)
+                        if look.global_dither.enabled and look.global_dither.opacity:
+                            sample = continuity.tone(frame) if look.temporal.enabled else frame
+                            frame = apply_global_dither(frame, look.global_dither, sample)
                         if pad:
                             frame = cv2.copyMakeBorder(frame, 0, padded_size[1] - render_h, 0,
                                                        padded_size[0] - render_w, cv2.BORDER_REPLICATE)

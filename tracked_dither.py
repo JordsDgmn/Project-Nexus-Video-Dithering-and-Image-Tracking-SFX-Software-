@@ -41,6 +41,19 @@ def tone_table(contrast, brightness, invert):
     return 255-level if invert else level
 
 
+@lru_cache(maxsize=12)
+def global_renderer(options):
+    return TrackedDither(options, 6, bgr(options.tint))
+
+
+def apply_global_dither(frame, options, sample=None):
+    if not options.enabled or not options.opacity:
+        return frame
+    styled = global_renderer(options).frame(frame if sample is None else sample)
+    alpha = options.opacity/100
+    return styled if alpha == 1 else cv2.addWeighted(styled, alpha, frame, 1-alpha, 0)
+
+
 class TrackedDither:
     def __init__(self, options, detail, tint):
         self.options = options

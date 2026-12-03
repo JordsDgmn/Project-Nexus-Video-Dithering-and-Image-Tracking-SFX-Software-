@@ -12,16 +12,19 @@ import cv2
 import numpy as np
 
 from collage_art import CollageMedia
-from creative_settings import COLLAGE, SOFT_ASCII
+from crt_art import CRT_TAPS, CRTFrames
+from creative_settings import CONTOURS, CRT, COLLAGE, ETHEREAL, SOFT_ASCII
 from soft_ascii import SoftAsciiRenderer
 from dots_effect import DOTS, DotsRenderer
 from graphics_settings import needs_scene_tracks
 from preview_proxy import PreviewMedia, ProxyCancelled, ensure_proxy, open_decoder
-from scene_effects import SCENE_MODES, SceneTracker, paint_scene, transform_track
+from scene_effects import SCENE_MODES, SceneTracker, paint_scene, transform_track, wants_body_matte
 from nexus_finish import finish_frame
 from subject_layers import SubjectEffects, SubjectLayer, scale_box, tracked_subjects
 from studio_effects import Effect, box_corners, surface_frames
 from track import tracked_frames
+from tracked_dither import apply_global_dither
+from nexus_temporal import PREROLL, make_continuity
 
 
 AUTO_EDGES = (960, 800, 640, 520, 420)
@@ -160,6 +163,8 @@ class Stream:
         self.tracks = ()
         self.track_size = None
         self.soft_ascii = None
+        self.crt = CRTFrames() if spec.look is not None and spec.look.mode == CRT else None
+        self.continuity = make_continuity(spec.look, spec.subjects)
 
     def proxy_factors(self):
         if self.decode_path == self.spec.path or self.spec.media is None:
@@ -184,9 +189,20 @@ class Stream:
         if previous.path != spec.path or (old is None) != (new is None):
             return False
         if new is not None:
+            if old.temporal != new.temporal:
+                return False
+            if self.continuity is not None:
+                if old.mode != new.mode or wants_body_matte(old) != wants_body_matte(new):
+                    return False
+                if new.mode == CONTOURS:
+                    detection = ("detector", "threshold", "blur", "length", "count", "depth", "depth_range", "cues")
+                    if any(getattr(old.outline_art, key) != getattr(new.outline_art, key) for key in detection):
+                        return False
+                if new.mode == ETHEREAL and old.ethereal.spread != new.ethereal.spread:
+                    return False
             auto = new.mode in SCENE_MODES
             dots = new.mode == DOTS
-            if auto != self.auto or dots != (self.dots is not None):
+            if auto != self.auto or dots != (self.dots is not None) or (new.mode == CRT) != (self.crt is not None):
                 return False
             if (previous.selection, previous.planar, previous.fast_tracking) != (
                     spec.selection, spec.planar, spec.fast_tracking):
@@ -203,7 +219,9 @@ class Stream:
                 track = needs_scene_tracks(new)
                 if track and (track != self.track
                               or old.graphics.detection_key() != new.graphics.detection_key()
-                              or old.detail != new.detail):
+                              or old.detail != new.detail or wants_body_matte(old) != wants_body_matte(new)):
+                    if self.continuity is not None:
+                        return False
                     self.tracker = None
                     self.raw = None
                 elif track and self.tracker is not None:
@@ -228,6 +246,14 @@ class Stream:
         return True
 
     def paint(self):
+        image = self.paint_look()
+        look = self.spec.look
+        if look is None or not look.global_dither.enabled or not look.global_dither.opacity:
+            return image
+        sample = self.continuity.tone(image) if look.temporal.enabled else image
+        return apply_global_dither(image, look.global_dither, sample)
+
+    def paint_look(self):
         frame = self.raw
         if self.auto:
             if self.spec.look.mode == SOFT_ASCII:
@@ -242,12 +268,15 @@ class Stream:
                 tracks = [transform_track(track, factor) for track in tracks]
             return paint_scene(frame, tracks, self.spec.look, self.index, self.fps,
                                self.tracker.crop_ids if self.track and self.tracker is not None else None,
-                               self.media, self.soft_ascii)
+                               self.media, self.soft_ascii, crt=self.crt,
+                               mattes=self.tracker.mattes if self.track and self.tracker is not None else None,
+                               continuity=self.continuity)
         if self.dots is not None:
-            return finish_frame(self.dots.frame(frame), frame, self.spec.look.finish)
+            source = self.continuity.tone(frame) if self.continuity is not None else frame
+            return finish_frame(self.dots.frame(source), frame, self.spec.look.finish)
         if self.subject_effects is not None:
             factors = np.float32((frame.shape[1]/self.original.shape[1], frame.shape[0]/self.original.shape[0]))
-            return self.subject_effects.apply(frame.copy(), self.region, factors)
+            return self.subject_effects.apply(frame.copy(), self.region, factors, self.continuity)
         if self.manual:
             quad = None
             if self.region is not None:
@@ -255,8 +284,9 @@ class Stream:
                 scale = np.float32((frame.shape[1] / self.original.shape[1],
                                     frame.shape[0] / self.original.shape[0]))
                 quad = np.float32(region) * scale
+            sample = self.continuity.tone(frame) if self.continuity is not None else None
             frame = frame.copy()
-            self.effect.apply(frame, quad, self.spec.planar)
+            self.effect.apply(frame, quad, self.spec.planar, sample)
         return frame
 
     def close(self):
@@ -277,8 +307,9 @@ class Stream:
                 self.last = timing.run("effect", self.paint)
             return self.last
         seek = None
+        history = PREROLL if self.continuity is not None else 10
         if self.track and (self.tracker is None or target < self.index or target > self.index + 15):
-            seek = max(0, target-10)
+            seek = max(0, target-history)
             self.media.anchors.clear()
             self.tracker = SceneTracker(self.spec.look.detail, self.spec.look)
         elif self.manual and (self.iterator is None or target < self.index):
@@ -292,12 +323,18 @@ class Stream:
                 self.effect = Effect(self.spec.look)
                 selection = self.mapped_selection()
                 if self.spec.planar:
-                    self.iterator = surface_frames(self.capture, selection, edge)
+                    self.iterator = surface_frames(self.capture, selection, edge, self.spec.look.temporal)
                 else:
                     self.iterator = tracked_frames(self.capture, selection, edge,
                                                    engine=self.spec.look.subject_tracker, fast=self.spec.fast_tracking)
+        elif self.crt is not None:
+            if target < self.index or target > self.index+CRT_TAPS:
+                seek = max(0, target-max(history, CRT_TAPS-1))
+                self.crt.clear()
         elif not (self.track or self.manual) and (target < self.index or target > self.index+6):
-            seek = target
+            seek = max(0, target-history) if self.continuity is not None else target
+        if seek is not None and self.continuity is not None:
+            self.continuity = make_continuity(self.spec.look, self.spec.subjects)
         if seek is not None and not (seek == 0 and self.index == -1):
             timing.run("seek", self.jump, seek)
             timing.seeks += 1
@@ -306,7 +343,7 @@ class Stream:
             if cancelled():
                 raise Superseded
             timing.frames += 1
-            if not (self.track or self.manual) and self.index+1 < target:
+            if not (self.track or self.manual or self.crt is not None or self.continuity is not None) and self.index+1 < target:
                 if not timing.run("decode", self.capture.grab):
                     raise EOFError
                 self.index += 1
@@ -323,10 +360,18 @@ class Stream:
             self.original = original
             self.raw = self.last = None
             self.index += 1
+            if self.continuity is not None:
+                timing.run("tracking", self.continuity.push, original, self.index, self.spec.look)
+            if self.crt is not None:
+                if self.continuity is not None and self.continuity.motion.cut:
+                    self.crt.clear()
+                timing.run("effect", self.crt.push, original)
             if self.track:
                 work = timing.run("resize", preview_size, original, 640)
                 self.track_size = work.shape[1], work.shape[0]
-                self.tracks = timing.run("tracking", self.tracker.update, work)
+                self.tracks = timing.run("tracking", self.tracker.update, work, self.continuity)
+                if self.continuity is not None:
+                    timing.run("tracking", self.continuity.follow_mattes, work, self.tracks, self.tracker, self.spec.look)
                 if self.index == target and self.spec.edge == 640:
                     self.raw = work
             if self.manual and self.index < target and self.index % 12 == 0:

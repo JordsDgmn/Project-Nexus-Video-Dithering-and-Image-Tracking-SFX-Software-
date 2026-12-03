@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from ascii_art import bayer
-from nexus_paths import keep_path, stroke
+from nexus_paths import keep_path, paint_profile, sample_path, stroke
 
 
 def detect_contours(frame, spec):
@@ -64,7 +64,58 @@ def detect_contours(frame, spec):
     return [xy[np.linspace(0, len(xy)-1, min(len(xy), 240), dtype=np.intp)] * factors for _, xy in result]
 
 
-def render_outline(frame, look, index, fps):
+def move_contour(xy, options, phase, unit):
+    if options.smooth:
+        for _ in range(options.smooth):
+            xy = (np.roll(xy, 1, axis=0) + 2*xy + np.roll(xy, -1, axis=0))/4
+    motion = options.motion
+    if motion == "As drawn" or not options.motion_amount:
+        return xy, True
+    amount = options.motion_amount/100
+    if motion == "Breath":
+        center = xy.mean(axis=0)
+        return center+(xy-center)*(1+.16*amount*np.sin(phase)), True
+    if motion == "Drift":
+        return xy + np.float32((np.cos(phase),np.sin(phase*.73)))*amount*26*unit, True
+    if motion == "Trace on":
+        samples, _ = sample_path(xy, min(180, max(12,len(xy))), closed=True)
+        fraction = ((phase/math.tau) % 1)
+        return samples[:max(2, round(len(samples)*(1-amount+amount*(.08+.92*fraction))))], False
+    tangent = np.roll(xy,-1,axis=0)-np.roll(xy,1,axis=0)
+    norm = np.column_stack((-tangent[:,1],tangent[:,0]))
+    norm /= np.maximum(.01,np.linalg.norm(norm,axis=1))[:,None]
+    p = np.arange(len(xy))/max(1,len(xy))
+    beat = phase if motion == "Ripple" else math.floor(phase*2.7)*2.17
+    wave = np.sin(p*options.motion_scale*math.tau + beat)
+    if motion == "Jitter":
+        wave *= np.cos(p*options.motion_scale*8.7 - 1.3*beat)
+    return xy + norm*(wave*amount*23*unit)[:,None], True
+
+
+def line_light(options, phase, positions):
+    amount = options.light_amount/100
+    mode = options.light_motion
+    if mode == "Steady" or not amount:
+        return np.ones_like(positions), None
+    travel = (positions*options.light_scale - phase/math.tau) % 1
+    color = None
+    if mode == "Pulse":
+        wave = np.full_like(positions, .5+.5*np.sin(phase))
+    elif mode == "Flicker":
+        tick = math.floor(phase*2.85)
+        wave = np.full_like(positions, .5+.5*np.sin(tick*19.71))
+    elif mode == "Chase":
+        wave = (.5+.5*np.cos(travel*math.tau))**3
+    elif mode == "Spark":
+        wave = np.exp(-((travel-.5)*15)**2)
+    else:
+        wave = .65+.35*np.cos(travel*math.tau)
+        color = (.5+.5*np.sin(travel*math.tau))*amount
+    gain = 1-amount + amount*wave
+    return gain, color
+
+
+def render_outline(frame, look, index, fps, paths=None):
     options = look.outline_art
     h, w = frame.shape[:2]
     short = min(h, w)
@@ -75,12 +126,18 @@ def render_outline(frame, look, index, fps):
     if not options.alpha or not finish.density:
         return image
     time = index / max(1, fps) * options.speed / 100 * look.animation_speed / 100
+    light_time = index / max(1, fps) * options.light_rate / 100 * look.animation_speed / 100
     spacing = max(2, round(options.spacing*unit))
     width = finish.pixels(max(.10, options.stroke/100 * unit))
-    alpha = options.alpha/100
+    opacity = options.alpha/100
     style = options.style
+    accent = np.float32(tuple(bytes.fromhex(options.light_color[1:])[::-1]))
+    color_main = np.float32(tint)
     ink = np.zeros((h, w), np.uint8) if style == "Dither" else None
-    for i, matches in enumerate(detect_contours(frame, options)):
+    if paths is None:
+        paths = ((identity, points, 1.) for identity,points in enumerate(detect_contours(frame, options)))
+    for i, matches, visibility in paths:
+        alpha = opacity*visibility
         if ((i * 67) % 100) >= options.density or not keep_path(i+321, finish.density):
             continue
         xy = matches.copy()
@@ -92,19 +149,28 @@ def render_outline(frame, look, index, fps):
             xy += np.column_stack((np.sin(param * .41+p), np.cos(param*.37+p*1.13))) * amplitude
         if style == "Angular":
             xy = cv2.approxPolyDP(xy.astype(np.float32), max(1., spacing*.19), True)[:, 0]
+        if len(xy) < 2:
+            continue
+        xy, closed = move_contour(xy, options, phase, unit)
+        lamp = light_time*4 + i*.713
         if style in ("ASCII", "Dots", "Dashed"):
             length = np.cumsum(np.r_[0., np.linalg.norm(np.diff(xy, axis=0), axis=1)])
             count = min(45, int(length[-1]/spacing)+1)
             stops = (np.arange(count)*spacing + (phase*spacing*.20)%spacing)
             starts = np.unique(np.minimum(len(xy)-1, np.searchsorted(length, stops)))
+            progress = length[starts] / max(.01, length[-1])
+            gain, color = line_light(options, lamp, progress)
+            colors = np.uint8(color_main + (accent-color_main)*color[:,None]) if color is not None else None
             if style == "Dashed":
-                for start in starts:
-                    end = min(len(xy)-1, np.searchsorted(length, length[start] + spacing*.52))
-                    stroke(image, xy[start:end+1], tint, width, alpha)
+                for j, start in enumerate(starts):
+                    end = min(len(xy)-1, np.searchsorted(length, length[start] + spacing*options.dash_fill/100))
+                    ink_color = tint if colors is None else tuple(map(int, colors[j]))
+                    stroke(image, xy[start:end+1], ink_color, width, alpha*gain[j])
             else:
                 for j, start in enumerate(starts):
                     point = tuple(np.rint(xy[start]).astype(int))
-                    value = (.70+.30*math.sin(phase+j*.7)) * alpha
+                    value = (.70+.30*math.sin(phase+j*.7)) * alpha * gain[j]
+                    ink_color = tint if colors is None else tuple(map(int, colors[j]))
                     # Render sparse marks within a small patch to retain opacity over footage.
                     px, py = point
                     font_size = max(.23, .45*unit)
@@ -116,30 +182,57 @@ def render_outline(frame, look, index, fps):
                     tile = roi.copy()
                     local = (px-left, py-top)
                     if style == "Dots":
-                        cv2.circle(tile, local, max(1, round(width)), tint, -1, cv2.LINE_AA)
+                        cv2.circle(tile, local, max(1, round(width)), ink_color, -1, cv2.LINE_AA)
                     else:
                         char = options.glyphs[(j+i+int(time*4)) % len(options.glyphs)]
-                        cv2.putText(tile, char, local, cv2.FONT_HERSHEY_PLAIN, font_size, tint, 1, cv2.LINE_AA)
+                        cv2.putText(tile, char, local, cv2.FONT_HERSHEY_PLAIN, font_size, ink_color, 1, cv2.LINE_AA)
                     cv2.addWeighted(tile, value, roi, 1-value, 0, dst=roi)
         elif ink is not None:
-            if finish.width:
-                stroke(ink, xy, 255, width, closed=True)
+            ink_width = width if finish.width else max(1, round(width*2))
+            if options.light_motion != "Steady" and options.light_amount:
+                count = max(12, min(42, len(xy)))
+                levels, _ = line_light(options, lamp, (np.arange(count)+.5)/count)
+                paint_profile(ink, xy, 255, ink_width, 1, options.profile, options.profile_amount,
+                              spacing, options.dash_fill, phase, lights=levels, closed=closed)
+            elif finish.width or not closed or options.profile != "Even":
+                paint_profile(ink, xy, 255, ink_width, 1, options.profile, options.profile_amount,
+                              spacing, options.dash_fill, phase, closed=closed)
             else:
-                cv2.polylines(ink, [np.rint(xy).astype(np.int32)], True, 255, max(1, round(width*2)), cv2.LINE_AA)
+                cv2.polylines(ink, [np.rint(xy).astype(np.int32)], True, round(255*visibility), ink_width, cv2.LINE_AA)
         else:
             if style == "Echo":
                 shift = options.amplitude * unit * (.16+.10*math.sin(phase))
-                for echo in (1, 2):
+                for echo in range(1, options.echoes+1):
                     offset = np.float32((shift*echo, shift*echo*.46))
-                    stroke(image, xy + offset, tint, width, alpha/(echo*3), closed=True)
-            stroke(image, xy, tint, width, alpha, closed=True)
+                    stroke(image, xy + offset, tint, width, alpha/(echo*3), closed=closed)
+            levels, colors = None, None
+            if options.light_motion != "Steady" and options.light_amount:
+                if options.light_motion in ("Pulse", "Flicker"):
+                    levels, _ = line_light(options, lamp, np.zeros(1))
+                    opacity = alpha*levels[0]
+                    levels = None
+                else:
+                    count = max(12, min(42, len(xy)))
+                    levels, color = line_light(options, lamp, (np.arange(count)+.5)/count)
+                    if color is not None:
+                        colors = np.uint8(color_main + (accent-color_main)*color[:,None])
+                    opacity = alpha
+            else:
+                opacity = alpha
+            paint_profile(image, xy, tint, width, opacity, options.profile, options.profile_amount,
+                          spacing, options.dash_fill, phase, lights=levels, colors=colors, closed=closed)
     if ink is not None:
         side = max(1, spacing//6)
         row = (np.arange(h)[:, None]//side + int(time*5)) % 4
         col = np.arange(w)//side % 4
         threshold = (.5 + bayer(4)[row, col]) < (.3+.25*math.sin(time*3))
         ys, xs = np.nonzero((ink > 0) & threshold)
-        weight = ink[ys, xs, None].astype(np.float32) * (alpha/255)
+        weight = ink[ys, xs, None].astype(np.float32) * (opacity/255)
         current = image[ys, xs]
-        image[ys, xs] = np.uint8(np.rint(current + (np.float32(tint)-current)*weight))
+        colors = color_main
+        if options.light_motion == "Color sweep":
+            _, hue = line_light(options, light_time*4, xs/max(1,w-1))
+            if hue is not None:
+                colors = color_main + (accent-color_main)*hue[:,None]
+        image[ys, xs] = np.uint8(np.rint(current + (colors-current)*weight))
     return image

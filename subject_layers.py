@@ -5,7 +5,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from studio_effects import FULL_FRAME_MODES, Effect, Look, box_corners
+from nexus_temporal import adaptive_weight
+from studio_effects import DITHER, FULL_FRAME_MODES, MOSAIC, SIGNAL, Effect, Look, box_corners
 
 MAX_SUBJECTS = 5
 
@@ -17,7 +18,7 @@ class SubjectLayer:
     slot: int = 0
 
     def tracking_key(self):
-        return self.box, self.look.subject_tracker, self.look.subject_motion
+        return self.box, self.look.subject_tracker, self.look.subject_motion, self.look.temporal
 
 
 def scale_box(box, factors):
@@ -32,7 +33,8 @@ class SubjectTrack:
         self.look, self.options, self.fast = look, look.subject_motion, fast
         self.template = cv2.cvtColor(self.crop(frame, box), cv2.COLOR_BGR2GRAY)
         self.template_has_detail = cv2.meanStdDev(self.template)[1].item() >= 3
-        self.last = self.filtered = np.float32(box)
+        self.last = np.float32(box)
+        self.filtered = self.last.copy()
         self.gap = 0
         self.start(frame, box)
 
@@ -94,7 +96,11 @@ class SubjectTrack:
                 found = True
         if found:
             box = np.float32(candidate)
-            if self.gap:
+            if self.look.temporal.enabled:
+                delta = np.linalg.norm(box-self.filtered)
+                gain = adaptive_weight(self.look.temporal,delta,max(3.,np.mean(box[2:])*.18))
+                self.filtered += (box-self.filtered)*gain
+            elif self.gap:
                 self.filtered = box
             else:
                 self.filtered = self.filtered + (box-self.filtered)*(1-self.options.smoothing/100)
@@ -102,7 +108,8 @@ class SubjectTrack:
             self.gap = 0
         else:
             self.gap += 1
-        if not found and self.gap > self.options.hold:
+        hold = max(self.options.hold,self.look.temporal.hold) if self.look.temporal.enabled else self.options.hold
+        if not found and self.gap > hold:
             return None
         return tuple(map(int, np.rint(self.filtered)))
 
@@ -155,10 +162,18 @@ class SubjectEffects:
             else:
                 self.effects.append(Effect(layer.look))
 
-    def apply(self, frame, regions, factors):
+    def apply(self, frame, regions, factors, continuity=None):
+        # Sample the original clip before compositing any layers.
+        samples = {}
+        if continuity is not None:
+            strengths = {effect.look.temporal.strength for effect in self.effects
+                         if effect.look.temporal.enabled and effect.look.mode in (DITHER, MOSAIC, SIGNAL)}
+            samples = {strength: continuity.tone(frame, strength) for strength in strengths if strength}
         for effect, box in zip(self.effects, regions):
             if box is not None:
-                effect.apply(frame, box_corners(box)*factors, False)
+                options = effect.look.temporal
+                sample = samples.get(options.strength) if options.enabled else None
+                effect.apply(frame, box_corners(box)*factors, False, sample)
             elif len(self.effects) == 1:
                 effect.apply(frame, None, False)
         return frame

@@ -2,7 +2,105 @@
 
 from dataclasses import dataclass
 
-from creative_settings import check_colors, check_options, check_ranges
+from creative_settings import STROKE_PROFILES, check_colors, check_options, check_ranges
+
+
+VECTOR_GEOMETRY = ("Automatic", "Straight", "Curved", "Dashed", "Step")
+VECTOR_HEADS = ("End", "None", "Start", "Both ends", "Repeating")
+VECTOR_TIPS = ("Open", "Chevron", "Barbed")
+VECTOR_RANGES = {
+    "profile_amount": (0, 100), "spacing": (2, 85), "fill": (10, 95),
+    "head_count": (2, 8), "head_position": (10, 100), "head_size": (5, 50), "head_width": (20, 120),
+}
+CRT_PALETTES = ("Solar phosphor", "Source color", "Amber", "Green", "Ice blue")
+CRT_RANGES = {
+    "threshold": (0, 95), "contrast": (50, 220), "exposure": (25, 225), "backdrop": (0, 100),
+    "persistence": (0, 100), "streak": (0, 100), "length": (0, 100), "angle": (-180, 180),
+    "bloom": (0, 100), "radius": (1, 48), "scanlines": (0, 100), "pitch": (2, 12),
+    "rgb_split": (0, 24), "mask": (0, 100), "grain": (0, 100), "specks": (0, 100),
+    "vignette": (0, 100), "jitter": (0, 30),
+}
+ETHEREAL_MATTES = ("Body silhouette", "Soft aura")
+ETHEREAL_BLENDS = ("Screen", "Add", "Tint")
+ETHEREAL_RANGES = {
+    "spread": (40, 180), "feather": (1, 60), "radius": (1, 90), "intensity": (0, 100),
+    "rim": (0, 100), "inner": (0, 100), "spill": (0, 100), "backdrop": (0, 100),
+    "highlight": (0, 100), "pulse": (0, 100), "rate": (0, 240), "particles": (0, 100),
+}
+
+
+@dataclass(frozen=True)
+class VectorArt:
+    geometry: str = "Automatic"
+    profile: str = "Even"
+    profile_amount: int = 72
+    spacing: int = 13
+    fill: int = 55
+    heads: str = "End"
+    tip_style: str = "Open"
+    reverse: bool = False
+    head_count: int = 3
+    head_position: int = 100
+    head_size: int = 25
+    head_width: int = 53
+
+    def validate(self):
+        check_options(self, {"geometry": VECTOR_GEOMETRY, "profile": STROKE_PROFILES,
+                             "heads": VECTOR_HEADS, "tip_style": VECTOR_TIPS})
+        check_ranges(self, VECTOR_RANGES)
+        if type(self.reverse) is not bool:
+            raise ValueError("Reverse arrowheads must be on or off.")
+
+
+@dataclass(frozen=True)
+class CRTArt:
+    palette: str = "Solar phosphor"
+    threshold: int = 43
+    contrast: int = 125
+    exposure: int = 155
+    backdrop: int = 16
+    persistence: int = 75
+    streak: int = 77
+    length: int = 46
+    angle: int = 0
+    bloom: int = 71
+    radius: int = 14
+    scanlines: int = 51
+    pitch: int = 3
+    rgb_split: int = 4
+    mask: int = 16
+    grain: int = 12
+    specks: int = 30
+    vignette: int = 46
+    jitter: int = 2
+
+    def validate(self):
+        check_options(self, {"palette": CRT_PALETTES})
+        check_ranges(self, CRT_RANGES)
+
+
+@dataclass(frozen=True)
+class EtherealArt:
+    matte: str = "Body silhouette"
+    blend: str = "Screen"
+    spread: int = 104
+    feather: int = 7
+    radius: int = 31
+    intensity: int = 73
+    rim: int = 78
+    inner: int = 37
+    spill: int = 60
+    backdrop: int = 25
+    highlight: int = 45
+    pulse: int = 24
+    rate: int = 38
+    particles: int = 12
+    secondary: str = "#AE97FF"
+
+    def validate(self):
+        check_options(self, {"matte": ETHEREAL_MATTES, "blend": ETHEREAL_BLENDS})
+        check_ranges(self, ETHEREAL_RANGES)
+        check_colors((self.secondary,))
 
 
 SCREENS = ("Bayer 2×2", "Bayer 4×4", "Bayer 8×8", "Diagonal", "Clustered dots")
@@ -47,6 +145,21 @@ class DitherArt:
         check_colors((self.dark_color, self.light_color))
         if type(self.invert) is not bool:
             raise ValueError("Invert tones must be on or off.")
+
+
+@dataclass(frozen=True)
+class GlobalDitherArt(DitherArt):
+    enabled: bool = False
+    opacity: int = 35
+    cell: int = 2
+    tint: str = "#FFFFFF"
+
+    def validate(self):
+        super().validate()
+        check_ranges(self, {"opacity": (0, 100), "cell": (1, 32)})
+        check_colors((self.tint,))
+        if type(self.enabled) is not bool:
+            raise ValueError("Global dither must be on or off.")
 
 
 @dataclass(frozen=True)

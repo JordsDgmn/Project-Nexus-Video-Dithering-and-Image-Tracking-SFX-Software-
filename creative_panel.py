@@ -8,17 +8,18 @@ from tkinter import colorchooser, filedialog, ttk
 
 from creative_settings import (
     ALIGNMENTS, ASCII_ALGORITHMS, ASCII_PALETTES, ASCII_RANGES, ASCII_SAMPLES, CAPTION_RANGES,
-    COLLAGE, CONTOURS, SOFT_ASCII, SOFT_ASCII_RANGES, DEPTH_CUES, GLYPHS, GLYPH_MODES, GLYPH_ORDER,
+    COLLAGE, CONTOURS, CRT, ETHEREAL, SOFT_ASCII, SOFT_ASCII_RANGES, DEPTH_CUES, GLYPHS, GLYPH_MODES, GLYPH_ORDER,
     MAX_TILES, OUTLINE_DETECTORS,
-    OUTLINE_RANGES, OUTLINE_STYLES, TILE_BLENDS, TILE_RANGES, TILE_SOURCES, TONES, VideoTile,
+    OUTLINE_RANGES, OUTLINE_STYLES, OUTLINE_MOTION, OUTLINE_LIGHT, STROKE_PROFILES, TILE_BLENDS, TILE_RANGES, TILE_SOURCES, TONES, VideoTile,
     TORUS, TORUS_ANCHORS, TORUS_LAYOUTS, TORUS_PALETTES, TORUS_RANGES, TorusArt,
 )
 from dots_effect import BACKDROPS, BLENDS, BLURS, DOT_RANGES, FILTERS, GRADES, GRADIENTS, DotsSettings
 from graphics_settings import ASCII, ASCII_BACKDROPS, ASCII_COLORS
+from look_art import CRT_PALETTES, CRT_RANGES, ETHEREAL_BLENDS, ETHEREAL_MATTES, ETHEREAL_RANGES
 
 
-MODES = (ASCII, SOFT_ASCII, CONTOURS, COLLAGE, TORUS)
-TITLES = {ASCII: "ASCII studio", SOFT_ASCII: "Soft ASCII settings", CONTOURS: "Outline settings", COLLAGE: "CCTV Studio", TORUS: "Torus settings"}
+MODES = (ASCII, SOFT_ASCII, CONTOURS, COLLAGE, TORUS, CRT, ETHEREAL)
+TITLES = {ASCII: "ASCII studio", SOFT_ASCII: "Soft ASCII settings", CONTOURS: "Outline settings", COLLAGE: "CCTV Studio", TORUS: "Torus settings", CRT: "CRT settings", ETHEREAL: "Aura settings"}
 ASCII_FIELDS = ("ascii_size", "ascii_ramp", "ascii_color", "ascii_backdrop", "ascii_dither")
 SOFT_GRAPHICS = ("ascii_ramp", "ascii_color")
 SOFT_BACKDROPS = tuple("Glyphs only" if mode == "Dots only" else mode for mode in BACKDROPS)
@@ -50,6 +51,12 @@ class CreativePanel(ttk.Frame):
         elif self.mode == TORUS:
             self.add_values(asdict(look.torus))
             self.torus_tabs()
+        elif self.mode == CRT:
+            self.add_values(asdict(look.crt))
+            self.crt_tabs()
+        elif self.mode == ETHEREAL:
+            self.add_values(asdict(look.ethereal))
+            self.ethereal_tabs()
         else:
             self.collage = look.collage_art
             self.tile_index = self.caption_index = 0
@@ -317,6 +324,99 @@ class CreativePanel(ttk.Frame):
         ttk.Label(page, text="Set width and density on the Appearance tab.").grid(
             row=7, column=0, columnspan=3, sticky="w", pady=9)
 
+        stroke_page = self.page("Stroke finish", "Choose the stroke profile independently of the contour style.")
+        self.field(stroke_page, 0, "profile", "Stroke profile", "Solid contour styles can use taper, rails, dots and variable width.",
+                   choices=STROKE_PROFILES)
+        self.scales(stroke_page, (
+            ("profile_amount", "Profile strength %", "Controls the taper, width variation, rail separation or streak fade."),
+            ("smooth", "Path smoothing", "Softens small angular changes in each outline."),
+            ("dash_fill", "Dash coverage %", "Changes fill in Dashed or Slit strokes."),
+            ("echoes", "Echo copies", "Sets the number of parallel copies in the Echo contour style.")
+        ), OUTLINE_RANGES, start=1)
+
+        motion = self.page("Path animation", "Move or reveal the outline independently of the base contour style.")
+        self.field(motion, 0, "motion", "Path animation", "Trace on draws along the contour. Ripple and Jitter displace it.",
+                   choices=OUTLINE_MOTION)
+        self.scales(motion, (
+            ("motion_amount", "Movement amount %", "Adjusts distance for path movement or the length revealed by Trace on."),
+            ("motion_scale", "Ripples along path", "Sets the wave count in Ripple and Jitter."),
+        ), OUTLINE_RANGES, start=1)
+
+        light = self.page("Light animation", "Animate light along the drawn contours. Add a soft halo in Lighting.")
+        self.field(light, 0, "light_motion", "Light pattern", "Pulse brightens the entire path. Chase and Spark travel along it.",
+                   choices=OUTLINE_LIGHT)
+        self.scales(light, (
+            ("light_amount", "Light variation %", "Sets the difference between the bright and dim parts."),
+            ("light_rate", "Light speed %", "Scales the light animation independently of path speed."),
+            ("light_scale", "Light repeats", "Controls how many light bands move along each stroke."),
+        ), OUTLINE_RANGES, start=1)
+        self.field(light, 4, "light_color", "Sweep color", "Secondary color used by Color sweep.", color=True)
+
+    def crt_tabs(self):
+        phosphor = self.page("Phosphor", "Shape the brightness and color of the tube.")
+        self.field(phosphor, 0, "palette", "Phosphor palette", "Solar phosphor gives violet and orange halos with hot white peaks.",
+                   choices=CRT_PALETTES)
+        self.scales(phosphor, (
+            ("threshold", "Light cutoff %", "Higher values isolate the brightest parts of the image."),
+            ("contrast", "Phosphor contrast %", "Shapes how quickly lights rise from the cutoff."),
+            ("exposure", "Phosphor exposure %", "Increases the intensity of the hot highlights."),
+            ("backdrop", "Source visibility %", "Mixes the source footage under the tube effect."),
+            ("bloom", "Bloom strength %", "Adds a halo to bright or persistent phosphor."),
+            ("radius", "Bloom radius", "Spreads the halo outward."),
+        ), CRT_RANGES, start=1)
+
+        trail = self.page("Trails", "Separate time-based trails from directional smear within a frame.")
+        self.scales(trail, (
+            ("persistence", "Phosphor persistence %", "Retains highlights from up to eleven previous frames."),
+            ("streak", "Streak strength %", "Blends a directional smear from highlights and trails."),
+            ("length", "Streak length", "Changes the distance each streak reaches."),
+            ("angle", "Streak angle (°)", "Takes the smear from horizontal to diagonal or vertical."),
+        ), CRT_RANGES)
+
+        tube = self.page("Tube", "Dial in the scan grid, RGB separation, and noise.")
+        self.scales(tube, (
+            ("scanlines", "Scanline strength %", "Darkens scanline rows. Set to zero to remove them."),
+            ("pitch", "Scanline spacing", "Changes the gap between scanlines."),
+            ("rgb_split", "RGB separation", "Offsets the red and blue channels in opposite directions."),
+            ("mask", "Phosphor mask %", "Adds a subtle repeating RGB column pattern."),
+            ("grain", "Grain %", "Adds fine moving luminance noise."),
+            ("specks", "Color specks %", "Adds sparse colored sparks across the tube."),
+            ("vignette", "Edge darkening %", "Dims the edges of the image."),
+            ("jitter", "Horizontal jitter", "Adds a slight horizontal wobble."),
+        ), CRT_RANGES)
+
+    def ethereal_tabs(self):
+        shape = self.page("Tracking & matte", "Use Detector settings for People or Faces. Body silhouette uses the local pose matte on People.")
+        self.field(shape, 0, "matte", "Matte shape", "Soft aura uses a feathered region around the tracker. Faces use this shape.",
+                   choices=ETHEREAL_MATTES)
+        self.scales(shape, (
+            ("spread", "Matte scale %", "Expands or shrinks the glow region about the tracked center."),
+            ("feather", "Matte feather", "Softens the tracked edge."),
+            ("backdrop", "Dim surroundings %", "Darkens the area outside the tracked subjects."),
+        ), ETHEREAL_RANGES, start=1)
+        ttk.Button(shape, text="Detector settings…", command=self.app.open_tracking).grid(
+            row=4, column=1, sticky="w", pady=8)
+
+        glow = self.page("Glow & color", "Set the inner light and rim separately from the outer halo. Effect tint is the main color.")
+        self.field(glow, 0, "blend", "Light blend", "Screen glows gently, Add gives hotter highlights, and Tint washes in color.",
+                   choices=ETHEREAL_BLENDS)
+        self.scales(glow, (
+            ("intensity", "Overall intensity %", "Controls the strength of the aura."),
+            ("rim", "Rim light %", "Lights the edge of the tracked silhouette or oval."),
+            ("inner", "Inner light %", "Adds color within the tracked region."),
+            ("spill", "Outer halo %", "Sets the amount of colored light outside the edge."),
+            ("radius", "Halo radius", "Changes how far the outer glow extends."),
+            ("highlight", "Follow source light %", "Weights inner light toward the subject’s existing highlights."),
+        ), ETHEREAL_RANGES, start=1)
+        self.field(glow, 7, "secondary", "Outer halo color", "The color of light spilling around the subject.", color=True)
+
+        motion = self.page("Light motion", "Add soft breathing and particles that move with the subject.")
+        self.scales(motion, (
+            ("pulse", "Breathing amount %", "Sets the difference between the bright and dim phases."),
+            ("rate", "Breathing speed", "How quickly the light rises and falls."),
+            ("particles", "Orbiting particles %", "Adds drifting points around each subject."),
+        ), ETHEREAL_RANGES)
+
     def torus_tabs(self):
         shape = self.page("Shape", "Adjust the ring's form, orientation, and placement.")
         self.scales(shape, (
@@ -545,7 +645,8 @@ class CreativePanel(ttk.Frame):
             self.sync_collage()
         else:
             values = (self.soft_values(look) if self.mode == SOFT_ASCII else
-                      asdict({ASCII: look.ascii_art, TORUS: look.torus, CONTOURS: look.outline_art}[self.mode]))
+                      asdict({ASCII: look.ascii_art, TORUS: look.torus, CONTOURS: look.outline_art,
+                              CRT: look.crt, ETHEREAL: look.ethereal}[self.mode]))
             for key, variable in self.vars.items():
                 variable.set(values[key] if key in values else getattr(look.graphics, key))
         self.syncing = False
@@ -579,6 +680,10 @@ class CreativePanel(ttk.Frame):
                 self.app.apply_creative(graphics=graphics, ascii_art=replace(look.ascii_art, **values))
             elif self.mode == TORUS:
                 self.app.apply_creative(torus=TorusArt(**values))
+            elif self.mode == CRT:
+                self.app.apply_creative(crt=replace(look.crt, **values))
+            elif self.mode == ETHEREAL:
+                self.app.apply_creative(ethereal=replace(look.ethereal, **values))
             else:
                 self.app.apply_creative(outline_art=replace(look.outline_art, **values))
         except (tk.TclError, ValueError) as error:

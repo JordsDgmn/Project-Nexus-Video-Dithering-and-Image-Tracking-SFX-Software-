@@ -17,7 +17,7 @@ import numpy as np
 from tkinterdnd2 import DND_FILES, TkinterDnD
 
 from creative_panel import MODES as CREATIVE_MODES
-from creative_settings import SOFT_ASCII
+from creative_settings import CRT, ETHEREAL, SOFT_ASCII
 from dots_effect import DOTS
 from graphics_panel import TRACKING_MODES, GraphicsPanel, TrackingPanel
 from graphics_settings import CLEAN, GRAPHIC_MODES
@@ -48,7 +48,7 @@ ACCENT = "#78edbe"
 class TrackingApp(TkinterDnD.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Project Nexus — Live Studio v9")
+        self.title("Project Nexus — Live Studio v11")
         self.geometry("1100x780")
         self.minsize(920, 650)
         self.configure(bg=BG)
@@ -62,7 +62,7 @@ class TrackingApp(TkinterDnD.Tk):
         self.health = SessionHealth()
         self.worker = PreviewWorker(self.health.log)
         self.retired_worker = None
-        self.health.log("Session", "Nexus Live Studio v9 started.")
+        self.health.log("Session", "Nexus Live Studio v11 started.")
         self.canvas_picture = None
         self.loading_path = None
         self.buffer_text = None
@@ -516,7 +516,9 @@ class TrackingApp(TkinterDnD.Tk):
         if self.active_mode == ARTWORK and not self.style.artwork:
             self.status.set("Choose a PNG or JPG overlay under Live controls → Appearance.")
 
-    def set_look(self, look, keep_quality=False, target=None):
+    def set_look(self, look, keep_quality=False, target=None, keep_global_dither=True):
+        if keep_global_dither:
+            look = with_settings(look, global_dither=self.style.global_dither)
         if target is None:
             automatic = look.mode in FULL_FRAME_MODES
             target = AUTO if automatic else SUBJECT if self.active_target == AUTO else self.active_target
@@ -597,10 +599,11 @@ class TrackingApp(TkinterDnD.Tk):
                                    for i, look in enumerate(settings.subject_layers)]
             self.layer_index = settings.active_layer
             self.box = self.subject_layers[self.layer_index].box
-            self.set_look(self.subject_layers[self.layer_index].look, target=SUBJECT)
+            look = with_settings(self.subject_layers[self.layer_index].look, global_dither=settings.look.global_dither)
+            self.set_look(look, target=SUBJECT, keep_global_dither=False)
             self.change_target(clear=False)
         else:
-            self.set_look(settings.look, target=settings.target)
+            self.set_look(settings.look, target=settings.target, keep_global_dither=False)
         self.remember_settings(name=name)
         self.status.set(f"Loaded {name}.")
         return True
@@ -949,7 +952,8 @@ class TrackingApp(TkinterDnD.Tk):
         self.stop_preview()
         planar = settings.target == SURFACE
         has_data = writes_tracking_data(look)
-        suffix = ("dots" if look.mode == DOTS else "tracked" if has_data else
+        suffix = ("dots" if look.mode == DOTS else "crt-streaks" if look.mode == CRT else
+                  "ethereal-glow" if look.mode == ETHEREAL else "tracked" if has_data else
                   "soft-ascii" if look.mode == SOFT_ASCII else "ascii")
         stem = f"{self.source.stem}-{suffix}"
         candidate = self.source.with_name(f"{stem}.mp4")

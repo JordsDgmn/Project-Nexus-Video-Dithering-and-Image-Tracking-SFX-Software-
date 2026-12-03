@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from creative_settings import CONTOURS, SOFT_ASCII, TORUS, check_colors
+from creative_settings import CONTOURS, CRT, SOFT_ASCII, TORUS, check_colors
 from nexus_detection import COLOR_BANDS, COLOR_DETECTORS, SEMANTIC_DETECTORS
 
 
@@ -129,7 +129,7 @@ class Graphics:
 def needs_scene_tracks(look):
     if look.mode == TORUS:
         return look.torus.anchor_mode == "Track points"
-    if look.mode == CONTOURS:
+    if look.mode in (CONTOURS, CRT):
         return False
     if look.mode not in (ASCII, SOFT_ASCII):
         return True
