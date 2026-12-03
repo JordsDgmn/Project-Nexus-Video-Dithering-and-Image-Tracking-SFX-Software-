@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from dither import BAYER
 from graphics_settings import ASCII, VECTORS, Graphics, TEXT_FIELDS
 from look_art import VectorArt
-from nexus_paths import animated_path, ellipse, keep_path, rectangle, stroke
+from nexus_paths import motion_trail, animated_path, ellipse, keep_path, rectangle, stroke
 
 
 FONTS = {"Plain": "segoeui.ttf", "Chip": "segoeuib.ttf", "Outline": "segoeui.ttf",
@@ -325,7 +325,7 @@ def paint_graphics(frame, tracks, look, index, fps=30, rendered_ascii=None):
                     cv2.arrowedLine(image, center, integer(track.position + delta), tint,
                                     weight, cv2.LINE_AA, tipLength=.25)
             if look.trails and keep_path(track.id*11+2, finish.density):
-                stroke(image, track.trail, tint, path_width)
+                stroke(image, motion_trail(track.trail, fps, look.trail_art), tint, path_width)
         if config.marks in ("Boxes + text", "Boxes") and keep_path(track.id*11+3, finish.density):
             draw_shape(image, center, half, tint, config.shape, finish.pixels(weight), bool(finish.width))
         if look.labels and config.marks in ("Boxes + text", "Text") and visible_label(track, config):

@@ -20,7 +20,7 @@ from graphic_looks import (assigned_labels, draw_link, draw_shape, has_custom_ty
 from graphics_settings import ASCII, GRAPHIC_MODES, Graphics
 from nexus_finish import finish_frame
 from nexus_temporal import adaptive_weight
-from nexus_paths import ellipse, keep_path, rectangle, stroke
+from nexus_paths import motion_trail, ellipse, keep_path, rectangle, stroke
 from torus_art import render_torus
 
 
@@ -428,7 +428,9 @@ def paint_base(frame, tracks, look, index, fps, crop_ids, media, soft, shapes=No
         span = max(4, round(size * ratio))
         x1, y1, x2, y2 = x-size, y-span, x+size, y+span
         if look.trails and mode == WEB and len(trail) > 2 and keep_path(identity*11+2, finish.density):
-            if finish.width:
+            if look.trail_art.rate or look.trail_art.smooth:
+                stroke(image, motion_trail(trail, fps, look.trail_art), tint, line_width)
+            elif finish.width:
                 stroke(image, trail, tint, line_width)
             else:
                 cv2.polylines(image, [np.rint(trail).astype(np.int32)], False, tint, unit, cv2.LINE_AA)

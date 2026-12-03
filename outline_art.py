@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from ascii_art import bayer
-from nexus_paths import keep_path, paint_profile, sample_path, stroke
+from nexus_paths import keep_path, paint_profile, round_path, sample_path, stroke
 
 
 def detect_contours(frame, spec):
@@ -201,10 +201,13 @@ def render_outline(frame, look, index, fps, paths=None):
                 cv2.polylines(ink, [np.rint(xy).astype(np.int32)], True, round(255*visibility), ink_width, cv2.LINE_AA)
         else:
             if style == "Echo":
-                shift = options.amplitude * unit * (.16+.10*math.sin(phase))
+                rate = look.trail_art.rate
+                spacing_scale = np.clip(30/rate, .5, 3.) if rate else 1.
+                echo_path = round_path(xy, look.trail_art.smooth, closed)
+                shift = options.amplitude * unit * (.16+.10*math.sin(phase)) * spacing_scale
                 for echo in range(1, options.echoes+1):
                     offset = np.float32((shift*echo, shift*echo*.46))
-                    stroke(image, xy + offset, tint, width, alpha/(echo*3), closed=closed)
+                    stroke(image, echo_path + offset, tint, width, alpha/(echo*3), closed=closed)
             levels, colors = None, None
             if options.light_motion != "Steady" and options.light_amount:
                 if options.light_motion in ("Pulse", "Flicker"):

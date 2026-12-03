@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 
 from collage_art import CollageMedia
-from crt_art import CRT_TAPS, CRTFrames
+from crt_art import CRTFrames, history_frames
 from creative_settings import CONTOURS, CRT, COLLAGE, ETHEREAL, SOFT_ASCII
 from soft_ascii import SoftAsciiRenderer
 from dots_effect import DOTS, DotsRenderer
@@ -166,7 +166,7 @@ class Stream:
         self.tracks = ()
         self.track_size = None
         self.soft_ascii = None
-        self.crt = CRTFrames() if spec.look is not None and spec.look.mode == CRT else None
+        self.crt = CRTFrames(history_frames(spec.look.crt, self.fps)) if spec.look is not None and spec.look.mode == CRT else None
         self.continuity = make_continuity(spec.look, spec.subjects, guide)
         self.matte = PersonMatte(320) if spec.look is not None and spec.look.isolation.active else None
 
@@ -197,7 +197,8 @@ class Stream:
                 return False
             if old.temporal != new.temporal:
                 return False
-            if new.mode == CRT and old.crt.mask_key() != new.crt.mask_key():
+            if new.mode == CRT and (old.crt.mask_key() != new.crt.mask_key()
+                                    or old.crt.trail_duration != new.crt.trail_duration):
                 return False
             if self.continuity is not None:
                 if old.mode != new.mode or wants_body_matte(old) != wants_body_matte(new):
@@ -321,7 +322,7 @@ class Stream:
         seek = None
         history = PREROLL if self.continuity is not None else MATTING_PREROLL
         if self.track and (self.tracker is None or target < self.index or target > self.index + 15):
-            seek = max(0, target-max(history, CRT_TAPS-1 if self.crt is not None else 0))
+            seek = max(0, target-max(history, self.crt.frames.maxlen-1 if self.crt is not None else 0))
             if self.crt is not None:
                 self.crt.clear()
             self.media.anchors.clear()
@@ -342,8 +343,8 @@ class Stream:
                     self.iterator = tracked_frames(self.capture, selection, edge,
                                                    engine=self.spec.look.subject_tracker, fast=self.spec.fast_tracking)
         elif self.crt is not None:
-            if target < self.index or target > self.index+CRT_TAPS:
-                seek = max(0, target-max(history, CRT_TAPS-1))
+            if target < self.index or target > self.index+self.crt.frames.maxlen:
+                seek = max(0, target-max(history, self.crt.frames.maxlen-1))
                 self.crt.clear()
         elif not (self.track or self.manual) and (target < self.index or target > self.index+6):
             seek = max(0, target-history) if self.continuity is not None or self.matte is not None else target

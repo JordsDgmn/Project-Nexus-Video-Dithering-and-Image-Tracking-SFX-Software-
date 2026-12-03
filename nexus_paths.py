@@ -66,6 +66,35 @@ def sample_path(points, count, closed=False):
             progress[-1])
 
 
+def trail_ages(length, fps, rate):
+    if length < 2:
+        return np.zeros(length)
+    stride = max(1., fps/rate) if rate else 1.
+    ages = np.arange(0, length-1, stride)
+    return np.r_[ages, length-1]
+
+
+def round_path(points, smooth, closed=False):
+    if not smooth or len(points) < 3:
+        return points
+    result = np.asarray(points, dtype=np.float32).copy()
+    strength = .45*smooth/100
+    for _ in range(3):
+        if closed:
+            result += ((np.roll(result, 1, axis=0)+np.roll(result, -1, axis=0))*.5-result)*strength
+        else:
+            result[1:-1] += ((result[:-2]+result[2:])*.5-result[1:-1])*strength
+    return result
+
+
+def motion_trail(points, fps, settings):
+    if settings.rate:
+        ages = (len(points)-1)-trail_ages(len(points), fps, settings.rate)[::-1]
+        timeline = np.arange(len(points))
+        points = np.column_stack([np.interp(ages, timeline, channel) for channel in np.asarray(points).T])
+    return round_path(points, settings.smooth)
+
+
 def paint_profile(image, xy, tint, width, opacity, profile, amount, spacing, fill,
                   phase=0., lights=None, colors=None, closed=False, gapped=False):
     if profile == "Even" and lights is None and colors is None and not gapped:

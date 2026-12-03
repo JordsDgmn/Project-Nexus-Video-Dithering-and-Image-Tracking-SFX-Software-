@@ -95,6 +95,18 @@ class IsolationArt:
         return self.scope != "Whole frame"
 
 
+TRAIL_RANGES = {"rate": (0, 60), "smooth": (0, 100)}
+
+
+@dataclass(frozen=True)
+class TrailArt:
+    rate: int = 0
+    smooth: int = 0
+
+    def validate(self):
+        check_ranges(self, TRAIL_RANGES)
+
+
 STROKE_PROFILES = ("Even", "Slit", "Tapered", "Variable width", "Comet", "Twin rail", "Dotted")
 OUTLINE_MOTION = ("As drawn", "Ripple", "Breath", "Drift", "Jitter", "Trace on")
 OUTLINE_LIGHT = ("Steady", "Pulse", "Chase", "Flicker", "Spark", "Color sweep")

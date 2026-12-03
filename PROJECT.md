@@ -30,6 +30,12 @@ Open **Live controls → Isolation**. **Apply effects to** limits the selected l
 
 The Windows build uses the official [Robust Video Matting](https://github.com/PeterL1n/RobustVideoMatting) MobileNetV3 model locally through ONNX Runtime. Source builds can run `nexus_models/install-matting.ps1` once to fetch the verified model and install `onnxruntime==1.23.2` in the Nexus environment. Bundle the model and `RVM-LICENSE` under `nexus_models` when packaging. The model is designed for people.
 
+### Selective CRT and trail controls
+
+**Live controls → CRT settings → Selection** masks CRT to light ranges, outlines, tracked detail, or an approximate depth band. Under **Trails**, increase **Trail outside selection** to let the selected streaks bleed beyond the mask. **Gradient map** assigns preset or custom colors to phosphor drive or source luminance.
+
+**Live controls → Appearance** has **Trail frequency** and **Trail smoothing** for CRT, Motion vectors, Signal web, outline echoes, and Matrix ASCII. The CRT Trails tab also sets the amount of time retained in the phosphor history.
+
 ### Vector design, animated outlines, and glow looks
 
 **Motion vectors → Live controls → Vector design** separates stroke profile from arrowhead placement. Try **Slit**, **Variable width**, **Comet**, **Twin rail**, or **Dotted**. Place arrowheads at either end, at both ends, or repeatedly along the path. Set **None** for pure streaks. **Reverse arrowhead direction** turns the heads independently of tracked motion. **Placement along line %** moves the heads inward.

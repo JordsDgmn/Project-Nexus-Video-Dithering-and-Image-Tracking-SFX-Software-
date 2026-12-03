@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from creative_settings import (
-    COLLAGE, CONTOURS, CRT, ETHEREAL, SOFT_ASCII, TORUS, AsciiArt, CollageArt, FinishArt, IsolationArt, OutlineArt, SoftAscii, SubjectMotion, TemporalArt, TorusArt, read_collage,
+    COLLAGE, CONTOURS, CRT, ETHEREAL, SOFT_ASCII, TORUS, AsciiArt, CollageArt, FinishArt, IsolationArt, OutlineArt, SoftAscii, SubjectMotion, TemporalArt, TorusArt, TrailArt, read_collage,
 )
 from look_art import CRTArt, DitherArt, EtherealArt, GlobalDitherArt, PatchArt, SceneArt, VectorArt
 from tracked_dither import TrackedDither
@@ -69,6 +69,7 @@ class Look:
     temporal: TemporalArt = field(default_factory=TemporalArt)
     global_dither: GlobalDitherArt = field(default_factory=GlobalDitherArt)
     isolation: IsolationArt = field(default_factory=IsolationArt)
+    trail_art: TrailArt = field(default_factory=TrailArt)
 
     def validate(self):
         if self.mode not in MODES or self.quality not in QUALITY:
@@ -105,7 +106,7 @@ class Look:
                             (self.patch_art, PatchArt), (self.scene_art, SceneArt), (self.subject_motion, SubjectMotion),
                             (self.vector_art, VectorArt), (self.crt, CRTArt), (self.ethereal, EtherealArt),
                             (self.temporal, TemporalArt), (self.global_dither, GlobalDitherArt),
-                            (self.isolation, IsolationArt)):
+                            (self.isolation, IsolationArt), (self.trail_art, TrailArt)):
             if not isinstance(value, kind):
                 raise ValueError("Invalid creative look settings.")
             value.validate()
@@ -213,7 +214,8 @@ def decode_preset_look(data):
                           ("finish", FinishArt), ("torus", TorusArt), ("dither_art", DitherArt),
                           ("patch_art", PatchArt), ("scene_art", SceneArt), ("subject_motion", SubjectMotion),
                           ("vector_art", VectorArt), ("crt", CRTArt), ("ethereal", EtherealArt),
-                          ("temporal", TemporalArt), ("global_dither", GlobalDitherArt), ("isolation", IsolationArt)):
+                          ("temporal", TemporalArt), ("global_dither", GlobalDitherArt), ("isolation", IsolationArt),
+                          ("trail_art", TrailArt)):
             if key in fields:
                 if not isinstance(fields[key], dict):
                     raise ValueError("Invalid creative look settings.")

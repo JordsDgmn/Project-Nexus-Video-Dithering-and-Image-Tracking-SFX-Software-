@@ -396,12 +396,16 @@ class CreativePanel(ttk.Frame):
 
         trail = self.page("Trails", "Separate time-based trails from directional smear within a frame.")
         self.scales(trail, (
-            ("persistence", "Phosphor persistence %", "Retains highlights from up to eleven previous frames."),
+            ("persistence", "Phosphor persistence %", "Controls how long highlights stay visible."),
+            ("trail_duration", "Trail duration (ms)", "Zero uses the original eleven previous frames. Longer values extend the history."),
             ("streak", "Streak strength %", "Blends a directional smear from highlights and trails."),
             ("length", "Streak length", "Changes the distance each streak reaches."),
             ("angle", "Streak angle (°)", "Takes the smear from horizontal to diagonal or vertical."),
             ("spill", "Trail outside selection %", "Lets selected lights and smears extend beyond the live mask."),
         ), CRT_RANGES)
+
+        ttk.Label(trail, text="Trail frequency and smoothing are under Appearance.", wraplength=460).grid(
+            row=6, column=0, columnspan=3, sticky="w", pady=8)
 
         tube = self.page("Tube", "Dial in the scan grid, RGB separation, and noise.")
         self.scales(tube, (

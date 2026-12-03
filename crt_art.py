@@ -3,10 +3,11 @@
 from collections import deque
 from functools import lru_cache
 
-from nexus_isolation import blend_region
-
 import cv2
 import numpy as np
+
+from nexus_isolation import blend_region
+from nexus_paths import trail_ages
 
 
 CRT_TAPS = 12
@@ -28,34 +29,57 @@ GRADIENT_STOPS = {
 }
 
 
+def history_frames(settings, fps):
+    return min(96, max(2, round(settings.trail_duration*fps/1000)+1)) if settings.trail_duration else CRT_TAPS
+
+
 class CRTFrames:
-    def __init__(self):
-        self.frames = deque(maxlen=CRT_TAPS)
+    def __init__(self, length=CRT_TAPS):
+        self.frames = deque(maxlen=length)
+        self.signature = None
 
     def clear(self):
         self.frames.clear()
+        self.signature = None
 
     def push(self, frame, settings=None, tracks=(), track_size=None):
         h, w = frame.shape[:2]
         scale = min(1., 448/max(w, h))
         size = max(1, round(w*scale)), max(1, round(h*scale))
         small = cv2.resize(frame, size, interpolation=cv2.INTER_AREA) if scale < 1 else frame
+        signature = cv2.resize(small, (24, 16), interpolation=cv2.INTER_AREA)
+        if self.signature is not None:
+            distance = cv2.absdiff(signature, self.signature).max(axis=2)
+            if distance.mean() > 48 and np.mean(distance > 37) > .57:
+                self.clear()
+        self.signature = signature
         gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
         mask = selection_mask(gray, settings, tracks, track_size or (w, h)) if settings and settings.selective else None
-        self.frames.append((gray, mask))
+        self.frames.append(gray if mask is None else cv2.multiply(gray, mask, scale=1/255))
 
-    def ghost(self, settings):
-        current, _ = self.frames[-1]
+    def ghost(self, settings, motion, fps):
+        current = self.frames[-1]
         if not settings.persistence or len(self.frames) < 2:
             return np.zeros_like(current)
         trail = np.zeros_like(current)
         decay = .49 + .49*settings.persistence/100
         gain = settings.persistence/100
-        for i, (sample, mask) in enumerate(reversed(tuple(self.frames)[:-1]), 1):
-            if mask is not None:
-                sample = cv2.multiply(sample, mask, scale=1/255)
-            light = cv2.convertScaleAbs(sample, alpha=gain * decay**i)
-            cv2.max(trail, light, dst=trail)
+        history = tuple(reversed(self.frames))
+        smooth = motion.smooth/100
+        if settings.trail_duration:
+            decay = decay ** (11/max(1, self.frames.maxlen-1))
+        for age in trail_ages(len(history), fps, motion.rate)[1:]:
+            slot = int(age)
+            fade = gain*decay**age
+            sample = history[slot]
+            if smooth or age != slot:
+                ahead = min(len(history)-1, slot+1)
+                fraction = (age-slot)*(1-smooth*.4)
+                sample = cv2.addWeighted(sample, 1-fraction-.32*smooth,
+                                         history[ahead], fraction+.32*smooth, 0)
+                if slot > 1 and smooth:
+                    sample = cv2.addWeighted(sample, 1-.28*smooth, history[slot-1], .28*smooth, 0)
+            cv2.max(trail, cv2.convertScaleAbs(sample, alpha=fade), dst=trail)
         return trail
 
 
@@ -91,14 +115,18 @@ def edge_falloff(w, h):
     return np.float32(np.minimum(1., (x*x+y*y)*.47))
 
 
-def smear(field, distance, angle):
+def smear(field, distance, angle, smooth=0):
     if distance <= 1:
         return field
     h, w = field.shape
     rotation = cv2.getRotationMatrix2D((w/2, h/2), angle, 1)
     if angle:
         field = cv2.warpAffine(field, rotation, (w,h), borderMode=cv2.BORDER_REPLICATE)
-    field = cv2.blur(field, (distance, 1), anchor=(distance-1, 0))
+    if smooth:
+        kernel = np.linspace(1-.98*smooth/100, 1, distance, dtype=np.float32)
+        field = cv2.filter2D(field, -1, (kernel/kernel.sum())[None], anchor=(distance-1, 0))
+    else:
+        field = cv2.blur(field, (distance, 1), anchor=(distance-1, 0))
     return cv2.warpAffine(field, cv2.invertAffineTransform(rotation), (w,h),
                           borderMode=cv2.BORDER_REPLICATE) if angle else field
 
@@ -160,14 +188,14 @@ def render_crt(frame, look, history, index, fps, tracks=(), sample=None):
         core = cv2.multiply(core, mask, scale=1/255)
     if history is not None and history.frames and spec.persistence:
         trail_gate = phosphor_gate(max(0, spec.threshold-9), spec.contrast, spec.exposure)
-        trails = cv2.LUT(history.ghost(spec), trail_gate)
+        trails = cv2.LUT(history.ghost(spec, look.trail_art, fps), trail_gate)
         trails = cv2.resize(trails, size, interpolation=cv2.INTER_LINEAR)
     else:
         trails = np.zeros_like(core)
     halo = cv2.max(core, trails)
     if spec.streak and spec.length:
         length = max(2, round(width * spec.length / 560))
-        direction = smear(halo, length, spec.angle)
+        direction = smear(halo, length, spec.angle, look.trail_art.smooth)
         halo = cv2.addWeighted(halo, .64, direction, spec.streak/100, 0)
     sigma = max(.45, spec.radius*min(size)/540)
     if spec.bloom:

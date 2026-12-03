@@ -115,21 +115,32 @@ def render_ascii(frame, look, index, fps):
         algorithm = "Bayer 4×4" if config.ascii_dither else "Off"
     indexes = glyph_indexes(level, algorithm, len(stamps)-1, options.dither/100)
     ink = np.float32(tone_mask(luma, options)) * (options.ink/100)
+    previous_glyphs = glyph_mix = None
     if options.matrix:
         t = index / max(1, fps) * look.animation_speed / 100
-        rate = options.matrix_rate
+        rate = look.trail_art.rate or options.matrix_rate
         yy, xx = np.indices((rows, columns), dtype=np.int64)
         selected = grid_noise(rows, columns) < options.matrix/100
         phase = (np.arange(columns)*.61803 + t*.39*(.55+(.17*np.arange(columns))%1) - yy/max(1, rows)) % 1
         trail = np.clip(1 - phase / (options.matrix_trail/100), 0, 1)
-        clock = np.int64(np.floor(t * rate + grid_noise(rows, columns)*4))
-        key = (xx*1664525 + yy*2246822519 + clock*3266489917) & 0xffffffff
-        key = (key ^ (key >> 15)) * 2654435761
-        digits = (key % (len(stamps)-1)) + 1
+        ticks = t*rate + grid_noise(rows, columns)*4
+        clock = np.int64(np.floor(ticks))
+        seed = xx*1664525 + yy*2246822519
+
+        def digits(tick):
+            key = (seed+tick*3266489917) & 0xffffffff
+            return (((key ^ (key >> 15))*2654435761) % (len(stamps)-1))+1
+
         active = selected & (trail > 0)
-        indexes = np.where(active, digits, indexes)
+        if look.trail_art.smooth:
+            previous_glyphs = stamps[np.where(active, digits(clock-1), indexes)]
+            progress = np.clip((ticks-clock)*100/look.trail_art.smooth, 0, 1)
+            glyph_mix = (progress*progress*(3-2*progress)).astype(np.float32)
+        indexes = np.where(active, digits(clock), indexes)
         ink *= np.where(selected, .60+.40*trail, 1).astype(np.float32)
     glyphs = stamps[indexes]
+    if previous_glyphs is not None:
+        glyphs = previous_glyphs + (glyphs.astype(np.float32)-previous_glyphs)*glyph_mix[:, :, None, None]
     if options.sampling == "Structure":
         direction = (np.rint((np.arctan2(dy, dx) + np.pi/2) / (np.pi/4)).astype(np.int32) % 4)
         directional = alphabet("-\\|/")[direction]

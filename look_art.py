@@ -27,7 +27,7 @@ CRT_RANGES = {
     "vignette": (0, 100), "jitter": (0, 30),
     "selection_level": (0, 100), "selection_range": (1, 100), "selection_feather": (0, 100),
     "depth": (0, 100), "depth_range": (2, 100), "track_area": (20, 300), "spill": (0, 100),
-    "gradient_amount": (0, 100), "gradient_midpoint": (5, 95),
+    "gradient_amount": (0, 100), "gradient_midpoint": (5, 95), "trail_duration": (0, 1500),
 }
 ETHEREAL_MATTES = ("Body silhouette", "Soft aura")
 ETHEREAL_BLENDS = ("Screen", "Add", "Tint")
@@ -91,6 +91,7 @@ class CRTArt:
     depth_range: int = 38
     track_area: int = 115
     spill: int = 70
+    trail_duration: int = 0
     gradient: str = "Off"
     gradient_source: str = "Phosphor drive"
     gradient_amount: int = 100

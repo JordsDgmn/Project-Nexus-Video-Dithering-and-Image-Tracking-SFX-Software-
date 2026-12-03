@@ -6,22 +6,23 @@ from tkinter import colorchooser, filedialog, ttk
 
 from creative_panel import MODES as CREATIVE_MODES, TITLES, CreativePanel
 from creative_settings import (CONTOURS, CRT, ETHEREAL, FINISH_RANGES, ISOLATION_OUTPUTS, ISOLATION_RANGES, ISOLATION_SCOPES, LIGHT_SCOPES, STROKE_PROFILES,
-                               SUBJECT_RANGES, TEMPORAL_RANGES, TORUS)
+                               SUBJECT_RANGES, TEMPORAL_RANGES, TORUS, TRAIL_RANGES)
 from dots_effect import DOTS
 from dots_panel import DotsPanel
 from graphics_settings import (
-    DETECTORS, GRAPHIC_MODES, LINES, MARKS, PATH_MOTIONS, SHAPES, TEXT_SOURCES, VECTORS,
+    ASCII, DETECTORS, GRAPHIC_MODES, LINES, MARKS, PATH_MOTIONS, SHAPES, TEXT_SOURCES, VECTORS,
     TEXT_ALIGN, TEXT_CASES, TEXT_FIELDS, TEXT_FONTS, TEXT_ORDERS, TEXT_SPLITS, TEXT_STYLES,
 )
 from look_art import (DITHER_COLORS, DITHER_RANGES, GlobalDitherArt, OUTLINE_SHAPES, PATCH_BLENDS, PATCH_RANGES,
                       SAMPLERS, SCENE_LINKS, SCENE_RANGES, SCENE_SHAPES, SCREENS,
                       VECTOR_GEOMETRY, VECTOR_HEADS, VECTOR_RANGES, VECTOR_TIPS)
 from nexus_detection import COLOR_BANDS, COLOR_DETECTORS, POSE_DETECTORS, SEMANTIC_DETECTORS
-from scene_effects import SCENE_MODES
+from scene_effects import SCENE_MODES, WEB
 from studio_effects import ARTWORK, AUTO, DITHER, MOSAIC, OUTLINE, SIGNAL, SUBJECT
 
 
 TRACKING_MODES = tuple(mode for mode in SCENE_MODES if mode not in (CONTOURS, CRT))
+TRAIL_MODES = (CRT, CONTOURS, VECTORS, WEB, ASCII)
 LINELESS_MODES = (DOTS, CRT, DITHER, MOSAIC, ARTWORK)
 PATCH_MODES = {
     MOSAIC: ("Pixels", ("sampler", "pixel_aspect", "tint_mix")),
@@ -192,7 +193,7 @@ class DitherPanel(ControlsWindow):
 
 class GraphicsPanel(ControlsWindow):
     def __init__(self, app, look):
-        super().__init__(app, "Nexus · Live controls", "700x610", (625, 565))
+        super().__init__(app, "Nexus · Live controls", "810x610", (755, 565))
         self.mode = None
         self.look_panel = None
         self.words = None
@@ -236,7 +237,8 @@ class GraphicsPanel(ControlsWindow):
             specific = {"scene_"+key: val for key, val in asdict(look.scene_art).items()}
         stability = {"stable_"+key: val for key, val in asdict(look.temporal).items()}
         isolation = {"iso_"+key: val for key, val in asdict(look.isolation).items()}
-        return {**common, **graphic, **finish, **specific, **stability, **isolation}
+        trails = {"trail_"+key: val for key, val in asdict(look.trail_art).items()} if mode in TRAIL_MODES else {}
+        return {**common, **graphic, **finish, **specific, **stability, **isolation, **trails}
 
     def clear_tabs(self):
         if self.look_panel is not None:
@@ -315,6 +317,13 @@ class GraphicsPanel(ControlsWindow):
             self.note(tab, 6, "Width applies to boxes, links, paths, and outlines. Auto uses the look’s saved strokes. "
                               "1.00 is one rendered pixel. Fractions soften the stroke. "
                               "Density changes how many lines are drawn.")
+        if self.mode in TRAIL_MODES:
+            self.slider(tab, 8, "Trail frequency (Hz)", "trail_rate", *TRAIL_RANGES["rate"])
+            self.slider(tab, 9, "Trail smoothing %", "trail_smooth", *TRAIL_RANGES["smooth"])
+            hint = ("Frequency changes the spacing of Echo copies. Smoothing rounds their paths."
+                    if self.mode == CONTOURS else
+                    "Zero uses the look's built-in cadence. Smoothing softens transitions between samples.")
+            self.note(tab, 10, hint)
 
     def dither_page(self, tab):
         self.select(tab, 0, "Screen", "dither_screen", SCREENS)
@@ -538,7 +547,7 @@ class GraphicsPanel(ControlsWindow):
         if self.mode == CONTOURS and finish["density"] != look.finish.density:
             values["outline_art"] = replace(look.outline_art, density=100)
         for prefix, field in (("dither_", "dither_art"), ("patch_", "patch_art"), ("scene_", "scene_art"),
-                              ("vector_", "vector_art"), ("stable_", "temporal"), ("iso_", "isolation")):
+                              ("vector_", "vector_art"), ("stable_", "temporal"), ("iso_", "isolation"), ("trail_", "trail_art")):
             fields = {key[len(prefix):]: values.pop(key) for key in tuple(values) if key.startswith(prefix)}
             if fields:
                 values[field] = replace(getattr(look, field), **fields)

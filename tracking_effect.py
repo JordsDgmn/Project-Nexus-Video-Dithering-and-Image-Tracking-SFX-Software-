@@ -11,7 +11,7 @@ import numpy as np
 
 from collage_art import CollageMedia
 from creative_settings import CRT, SOFT_ASCII
-from crt_art import CRTFrames
+from crt_art import CRTFrames, history_frames
 from soft_ascii import SoftAsciiRenderer
 from dots_effect import DOTS, DotsRenderer
 from graphics_settings import needs_scene_tracks
@@ -58,7 +58,6 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
     layers = SubjectEffects(subjects) if subjects else None
     dots = DotsRenderer(look.dots) if is_dots else None
     soft = SoftAsciiRenderer(look) if look.mode == SOFT_ASCII else None
-    crt = CRTFrames() if look.mode == CRT else None
     scene = SceneTracker(look.detail, look) if automatic and has_data else None
     guide = None
     if wants_analysis(look, subjects):
@@ -75,6 +74,7 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
         fps = capture.get(cv2.CAP_PROP_FPS)
         if not math.isfinite(fps) or fps <= 0:
             raise ValueError("Could not read the video's frame rate.")
+        crt = CRTFrames(history_frames(look.crt, fps)) if look.mode == CRT else None
         total = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
         width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
         height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
