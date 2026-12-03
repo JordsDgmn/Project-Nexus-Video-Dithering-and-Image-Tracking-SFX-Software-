@@ -20,6 +20,7 @@ from graphics_settings import needs_scene_tracks
 from preview_proxy import PreviewMedia, ProxyCancelled, ensure_proxy, open_decoder
 from scene_effects import SCENE_MODES, SceneTracker, paint_scene, transform_track, wants_body_matte
 from nexus_finish import finish_frame
+from nexus_analysis import AnalysisCancelled, ensure_analysis, requested as wants_analysis
 from nexus_isolation import MATTING_PREROLL, PersonMatte, finish_isolation
 from subject_layers import SubjectEffects, SubjectLayer, scale_box, tracked_subjects
 from studio_effects import Effect, box_corners, surface_frames
@@ -142,8 +143,9 @@ def preview_size(frame, edge):
 
 
 class Stream:
-    def __init__(self, spec, decode_path=None):
+    def __init__(self, spec, decode_path=None, guide=None):
         self.spec = spec
+        self.guide = guide
         self.decode_path = decode_path if decode_path is not None else spec.path
         self.media = CollageMedia()
         self.capture = open_decoder(self.decode_path)
@@ -165,7 +167,7 @@ class Stream:
         self.track_size = None
         self.soft_ascii = None
         self.crt = CRTFrames() if spec.look is not None and spec.look.mode == CRT else None
-        self.continuity = make_continuity(spec.look, spec.subjects)
+        self.continuity = make_continuity(spec.look, spec.subjects, guide)
         self.matte = PersonMatte(320) if spec.look is not None and spec.look.isolation.active else None
 
     def proxy_factors(self):
@@ -326,12 +328,12 @@ class Stream:
             if self.spec.subjects:
                 factors = self.proxy_factors()
                 layers = tuple(SubjectLayer(layer.look, scale_box(layer.box, factors)) for layer in self.spec.subjects)
-                self.iterator = tracked_subjects(self.capture, layers, edge, self.spec.fast_tracking)
+                self.iterator = tracked_subjects(self.capture, layers, edge, self.spec.fast_tracking, self.guide)
             else:
                 self.effect = Effect(self.spec.look)
                 selection = self.mapped_selection()
                 if self.spec.planar:
-                    self.iterator = surface_frames(self.capture, selection, edge, self.spec.look.temporal)
+                    self.iterator = surface_frames(self.capture, selection, edge, self.spec.look.temporal, self.guide)
                 else:
                     self.iterator = tracked_frames(self.capture, selection, edge,
                                                    engine=self.spec.look.subject_tracker, fast=self.spec.fast_tracking)
@@ -342,7 +344,7 @@ class Stream:
         elif not (self.track or self.manual) and (target < self.index or target > self.index+6):
             seek = max(0, target-history) if self.continuity is not None or self.matte is not None else target
         if seek is not None and self.continuity is not None:
-            self.continuity = make_continuity(self.spec.look, self.spec.subjects)
+            self.continuity = make_continuity(self.spec.look, self.spec.subjects, self.guide)
         if seek is not None and self.matte is not None:
             self.matte.reset()
         if seek is not None and not (seek == 0 and self.index == -1):
@@ -402,8 +404,8 @@ class PreviewWorker:
         self.event = event
         self.phase = "idle"
         self.media_status = "Source video"
-        self.proxy_progress = None
-        self.proxy_source = None
+        self.proxy_progress = self.analysis_progress = None
+        self.proxy_source = self.analysis_source = None
         self.condition = Condition()
         self.replies = Queue()
         self.pending = None
@@ -417,10 +419,11 @@ class PreviewWorker:
             self.serial += 1
             self.pending = (self.serial, command, args)
             if command in ("open", "reset"):
-                self.proxy_source = None
+                self.proxy_source = self.analysis_source = None
             elif command == "frame":
                 spec = args[0]
                 self.proxy_source = spec.path if spec.use_proxy and spec.media and spec.media.heavy else None
+                self.analysis_source = spec.path if wants_analysis(spec.look, spec.subjects) else None
             self.condition.notify()
             return self.serial
 
@@ -440,6 +443,9 @@ class PreviewWorker:
     def report_proxy(self, done, total):
         self.proxy_progress = done, total
 
+    def report_analysis(self, done, total):
+        self.analysis_progress = done, total
+
     def notify(self, event, message, **details):
         if self.event is not None:
             self.event(event, message, **details)
@@ -448,6 +454,7 @@ class PreviewWorker:
         stream = None
         resolved = None
         decode_path = None
+        analysis_key, guide = None, None
         try:
             while True:
                 with self.condition:
@@ -474,7 +481,7 @@ class PreviewWorker:
                         if stream is not None:
                             stream.close()
                             stream = None
-                        resolved = None
+                        resolved = analysis_key = guide = None
                         self.media_status = "Source video"
                         self.phase = "open"
                         result = inspect_clip(args[0])
@@ -515,12 +522,22 @@ class PreviewWorker:
                             stream.close()
                             stream = None
                         if stream is None:
-                            stream = timing.run("setup", Stream, spec, decode_path)
+                            active = wants_analysis(spec.look, spec.subjects)
+                            if active and analysis_key != spec.path:
+                                self.analysis_progress = (0, spec.media.frames if spec.media else 0)
+                                guide, cached = timing.run("analysis", ensure_analysis, spec.path,
+                                    lambda: self.closed or self.analysis_source != spec.path, self.report_analysis)
+                                self.notify("Footage analysis", "Reused cached motion." if cached else "Analyzed motion.",
+                                            file=spec.path.name, frames=len(guide.steps))
+                                analysis_key = spec.path
+                            if cancelled():
+                                raise Superseded
+                            stream = timing.run("setup", Stream, spec, decode_path, guide if active else None)
                         image = stream.frame_at(frame, cancelled, report, timing)
                         result = frame, image, {"stages": timing.stages, "frames_read": timing.frames,
                                                 "seeks": timing.seeks, "worker_ms": (perf_counter()-started)*1000,
                                                 "media": self.media_status}
-                except (Superseded, ProxyCancelled):
+                except (Superseded, ProxyCancelled, AnalysisCancelled):
                     continue
                 except EOFError:
                     expected = spec.media.frames if command == "frame" and spec.media is not None else 0

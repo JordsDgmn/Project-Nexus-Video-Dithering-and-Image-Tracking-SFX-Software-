@@ -14,7 +14,7 @@ from preview_proxy import runtime_folder
 STAGES = {
     "open": "Opening video", "setup": "Opening decoder", "proxy": "Preparing preview copy",
     "seek": "Seeking", "decode": "Decoding", "resize": "Resizing",
-    "tracking": "Tracking", "matting": "AI person isolation", "manual": "Decoding and tracking", "effect": "Drawing effects",
+    "tracking": "Tracking", "analysis": "Analyzing footage", "matting": "AI person isolation", "manual": "Decoding and tracking", "effect": "Drawing effects",
     "display": "Drawing preview", "queue": "Waiting for preview update", "idle": "Waiting for frame",
 }
 LOG_LIMIT = 384 * 1024

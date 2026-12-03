@@ -58,11 +58,12 @@ class TemporalArt:
     hold: int = 7
     outline_interval: int = 3
     confirm: int = 2
+    analyze: bool = False
 
     def validate(self):
         check_ranges(self, TEMPORAL_RANGES)
-        if type(self.enabled) is not bool:
-            raise ValueError("Stabilization must be on or off.")
+        if type(self.enabled) is not bool or type(self.analyze) is not bool:
+            raise ValueError("Stabilization and footage analysis must be on or off.")
 
 
 ISOLATION_SCOPES = ("Whole frame", "Subject only", "Background only")

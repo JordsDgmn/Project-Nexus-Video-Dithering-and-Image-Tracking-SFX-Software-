@@ -12,6 +12,8 @@ Project Nexus is a Windows desktop app for image and object tracking in local vi
 
 Open `.nexus-runtime/release/Project Nexus Live Studio v11.exe` and use **Save preset…** or **Load preset…** below the preview. The preset folder starts with **softdots-bright-halftone**, using all four Soft Dots tabs from the supplied screenshots. Presets store the look, style settings, tracking mode, output size, and preview quality. The source video, timeline position, and per-clip tracking selection are picked for each job. Image overlay presets reference the image file.
 
+**Live controls → Stability → Analyze footage before tracking** checks forward and backward motion across the clip before preview or export. Nexus reuses the local analysis across looks and uses it to guide features, outlines, tracked boxes, and surfaces. The first scan takes time and shows its progress.
+
 **Live controls → Stability** follows targets and contours across frames, smooths tone for full-frame dither, and carries People silhouette masks through brief misses. It starts enabled on Outline detection and Ethereal subject glow. Use Motion response to reduce lag and Hold missing to control how long targets persist. **Dithering** beside **Live controls** opens a separate window and applies a screen over the finished image and retains its settings when you switch looks.
 
 Nexus offers to save changes before replacing an edited style. **Cancel** keeps the current look and settings. Soft Dots and tracking controls refresh the current frame and also work during **Play preview**. **Preview quality** offers Auto, Performance, Balanced, and High. Auto adapts the working resolution during playback. The size under **Advanced → Presets & export** controls the exported video separately.

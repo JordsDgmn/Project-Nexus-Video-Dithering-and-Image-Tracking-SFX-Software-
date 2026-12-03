@@ -537,7 +537,8 @@ class TrackingApp(TkinterDnD.Tk):
 
     def set_look(self, look, keep_quality=False, target=None, keep_frame_controls=True):
         if keep_frame_controls:
-            look = with_settings(look, global_dither=self.style.global_dither, isolation=self.style.isolation)
+            look = with_settings(look, global_dither=self.style.global_dither, isolation=self.style.isolation,
+                                 temporal=with_settings(look.temporal, analyze=self.style.temporal.analyze))
         if target is None:
             automatic = look.mode in FULL_FRAME_MODES
             target = AUTO if automatic else SUBJECT if self.active_target == AUTO else self.active_target
@@ -1065,6 +1066,7 @@ class TrackingApp(TkinterDnD.Tk):
             count, lost = export_track(
                 source, box, destination, look, planar, self.cancel, progress,
                 finalizing=lambda: self.events.put(("finalizing", None)), subjects=subjects,
+                analysis_progress=lambda done, total: self.events.put(("analysis", (done, total))),
             )
         except Cancelled:
             self.health.log("Export cancelled", "Export was cancelled.", file=source.name, look=look.mode)
@@ -1087,6 +1089,10 @@ class TrackingApp(TkinterDnD.Tk):
                 return
             if kind == "progress":
                 self.render_progress(*data)
+                continue
+            if kind == "analysis":
+                if not self.cancel.is_set():
+                    self.show_preparation("Analyzing footage", *data)
                 continue
             if kind == "finalizing":
                 if not self.cancel.is_set():
@@ -1396,21 +1402,27 @@ class TrackingApp(TkinterDnD.Tk):
         self.health.pending(self.preview_token, self.pending_since, stage,
                             frame=self.pending_frame+1, look=self.active_mode, work=stage,
                             media=self.worker.media_status)
-        if stage == "proxy":
-            done, total = self.worker.proxy_progress or (0, 0)
-            if total:
-                percentage = min(99, 100*done//total)
-                text = f"Preparing preview copy · {percentage}%"
-                if self.buffer_text != text:
-                    self.buffer_text = text
-                    self.activity = "Preparing preview copy"
-                    self.status.set(text)
-                    self.progress.stop()
-                    self.progress.configure(mode="determinate", value=percentage)
-                return
-            self.begin_buffer("Preparing preview copy…")
+        if stage in ("proxy", "analysis"):
+            counts = self.worker.proxy_progress if stage == "proxy" else self.worker.analysis_progress
+            self.show_preparation(STAGES[stage], *(counts or (0, 0)))
         else:
             self.begin_buffer(f"Buffering · {STAGES.get(stage, 'Waiting for frame').lower()}…")
+
+    def show_preparation(self, label, done, total):
+        if not total:
+            if self.busy:
+                self.status.set(f"{label}…")
+            else:
+                self.begin_buffer(f"{label}…")
+            return
+        percentage = min(99, 100*done//total)
+        text = f"{label} · {percentage}%"
+        if self.buffer_text != text:
+            self.buffer_text = text
+            self.activity = label
+            self.status.set(text)
+            self.progress.stop()
+            self.progress.configure(mode="determinate", value=percentage)
 
     def show_preview_frame(self, frame, image, latency, timing):
         previous = self.position

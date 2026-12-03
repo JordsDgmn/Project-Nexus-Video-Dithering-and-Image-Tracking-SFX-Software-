@@ -342,14 +342,16 @@ class GraphicsPanel(ControlsWindow):
 
     def stability_page(self, tab):
         self.toggle(tab, 0, "Stabilize across frames", "stable_enabled")
+        self.toggle(tab, 1, "Analyze footage before tracking", "stable_analyze")
         for row, (key, label) in enumerate((
                 ("strength", "Smoothing %"), ("response", "Motion response %"),
-                ("hold", "Hold missing (frames)"), ("confirm", "Confirm after scans")), 1):
+                ("hold", "Hold missing (frames)"), ("confirm", "Confirm after scans")), 2):
             self.slider(tab, row, label, "stable_"+key, *TEMPORAL_RANGES[key])
         if self.mode == CONTOURS:
-            self.slider(tab, 5, "Outline scan every (frames)", "stable_outline_interval",
+            self.slider(tab, 6, "Outline scan every (frames)", "stable_outline_interval",
                         *TEMPORAL_RANGES["outline_interval"])
-        self.note(tab, 6, "Smoothing dampens small changes. Raise Motion response to follow fast movement "
+        self.note(tab, 7, "Analysis checks motion forward and backward before preview or export. The result is "
+                          "cached for the clip and reused across looks. Smoothing dampens small changes. Raise Motion response to follow fast movement "
                           "more closely. Hold carries a target through short misses. Confirm filters brief "
                           "detections in contour and blob-based looks. Intentional animation keeps playing.")
 

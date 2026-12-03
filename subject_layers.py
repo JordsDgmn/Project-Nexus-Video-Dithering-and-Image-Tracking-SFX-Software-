@@ -75,7 +75,17 @@ class SubjectTrack:
         _, score, _, (ax, ay) = cv2.minMaxLoc(heat)
         return (ax+left, ay+top, sw, sh) if score >= self.options.similarity/100 else None
 
-    def update(self, frame):
+    def update(self, frame, guide=None, index=0):
+        if guide is not None and guide.cut_at(index):
+            self.tracker = None
+            self.gap = max(self.options.hold, self.look.temporal.hold)
+            return None
+        if guide is not None:
+            center = self.last[:2] + self.last[2:]/2
+            predicted = guide.predict(index, center[None], frame.shape[1::-1])[0]
+            shift = np.clip(predicted-center, -self.last[2:]*.4, self.last[2:]*.4)
+            self.last[:2] += shift
+            self.filtered[:2] += shift
         found, candidate = self.tracker.update(frame) if self.tracker is not None else (False, None)
         if found:
             rect = np.float32(candidate)
@@ -114,7 +124,7 @@ class SubjectTrack:
         return tuple(map(int, np.rint(self.filtered)))
 
 
-def tracked_subjects(capture, layers, edge, fast=False):
+def tracked_subjects(capture, layers, edge, fast=False, guide=None):
     ok, frame = capture.read()
     if not ok:
         raise ValueError("Could not decode the first video frame.")
@@ -140,12 +150,14 @@ def tracked_subjects(capture, layers, edge, fast=False):
     trackers = tuple(SubjectTrack(scaled, scale_box(box, factors), layer.look, fast)
                      for layer, box in zip(layers, boxes))
     yield frame, boxes
+    index = 0
     while True:
         ok, frame = capture.read()
         if not ok:
             break
         scaled = working(frame)
-        regions = [tracker.update(scaled) for tracker in trackers]
+        index += 1
+        regions = [tracker.update(scaled, guide, index) for tracker in trackers]
         yield frame, tuple(scale_box(box, inverse) if box else None for box in regions)
 
 

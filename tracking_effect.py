@@ -18,6 +18,7 @@ from graphics_settings import needs_scene_tracks
 from nexus_video import H264Writer, verify_h264
 from scene_effects import SCENE_MODES, SceneTracker, paint_scene, transform_track
 from nexus_finish import finish_frame
+from nexus_analysis import AnalysisCancelled, ensure_analysis, requested as wants_analysis
 from nexus_isolation import PersonMatte, finish_isolation
 from nexus_temporal import make_continuity
 from tracked_dither import apply_global_dither
@@ -42,7 +43,7 @@ def writes_tracking_data(look):
     return look.mode != DOTS and needs_scene_tracks(look)
 
 
-def export_track(source, selection, destination, look, planar, cancel, progress, finalizing=None, *, subjects=()):
+def export_track(source, selection, destination, look, planar, cancel, progress, finalizing=None, *, subjects=(), analysis_progress=None):
     positions = destination.with_suffix(".csv")
     if destination.suffix.lower() != ".mp4":
         raise ValueError("Save the output as an MP4 file.")
@@ -59,7 +60,13 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
     soft = SoftAsciiRenderer(look) if look.mode == SOFT_ASCII else None
     crt = CRTFrames() if look.mode == CRT else None
     scene = SceneTracker(look.detail, look) if automatic and has_data else None
-    continuity = make_continuity(look, subjects)
+    guide = None
+    if wants_analysis(look, subjects):
+        try:
+            guide, _ = ensure_analysis(source, cancel.is_set, analysis_progress or (lambda *_: None))
+        except AnalysisCancelled as error:
+            raise Cancelled from error
+    continuity = make_continuity(look, subjects, guide)
     matte = PersonMatte(640) if look.isolation.active else None
 
     media = CollageMedia()
@@ -83,11 +90,11 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
         lost = set()
         count = 0
         if subjects:
-            tracks = tracked_subjects(capture, subjects, 960)
+            tracks = tracked_subjects(capture, subjects, 960, guide=guide)
         elif automatic or is_dots:
             tracks = decoded_frames(capture)
         else:
-            tracks = surface_frames(capture, selection, temporal=look.temporal) if planar else tracked_frames(
+            tracks = surface_frames(capture, selection, temporal=look.temporal, guide=guide) if planar else tracked_frames(
                 capture, selection, max_tracking_edge=960, engine=look.subject_tracker
             )
 

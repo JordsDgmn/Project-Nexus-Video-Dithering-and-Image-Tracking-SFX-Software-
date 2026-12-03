@@ -258,7 +258,7 @@ def valid_quad(quad):
             and cv2.isContourConvex(quad) and cv2.contourArea(quad, oriented=True) >= 25)
 
 
-def surface_frames(capture, corners, max_tracking_edge=960, temporal=None):
+def surface_frames(capture, corners, max_tracking_edge=960, temporal=None, guide=None):
     """Track a planar patch using optical flow and a robust perspective fit."""
     ok, frame = capture.read()
     if not ok:
@@ -293,15 +293,23 @@ def surface_frames(capture, corners, max_tracking_edge=960, temporal=None):
     reference = points.copy()
     stable, missed = origin.copy(), 0
     yield frame, origin / factors
+    index = 0
 
     while True:
         ok, frame = capture.read()
         if not ok:
             break
+        index += 1
         quad = None
+        if guide is not None and guide.cut_at(index):
+            points = None
+            if temporal is not None:
+                missed = temporal.hold
         if points is not None:
             current = gray(frame)
-            moved, forward, _ = cv2.calcOpticalFlowPyrLK(previous, current, points, None)
+            estimate = guide.predict(index, points, size) if guide is not None else None
+            flags = cv2.OPTFLOW_USE_INITIAL_FLOW if estimate is not None else 0
+            moved, forward, _ = cv2.calcOpticalFlowPyrLK(previous, current, points, estimate, flags=flags)
             if moved is not None:
                 backward, status, _ = cv2.calcOpticalFlowPyrLK(current, previous, moved, None)
                 if backward is not None:
@@ -330,6 +338,8 @@ def surface_frames(capture, corners, max_tracking_edge=960, temporal=None):
         if temporal is not None and temporal.enabled:
             if quad is None:
                 missed += 1
+                if guide is not None and missed <= temporal.hold:
+                    stable = guide.predict(index, stable, size)
             else:
                 gap = np.linalg.norm(quad-stable,axis=1).mean()
                 stable += (quad-stable)*adaptive_weight(temporal,gap,max(3.,.015*min(size)))

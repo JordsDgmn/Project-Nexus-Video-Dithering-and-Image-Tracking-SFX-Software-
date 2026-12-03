@@ -31,7 +31,7 @@ class FrameMotion:
         self.size = None
         self.grid = self.maps = None
 
-    def push(self, frame):
+    def push(self, frame, guide=None, index=0):
         h,w = frame.shape[:2]
         scale = min(1., 224/max(w,h))
         size = max(1,round(w*scale)), max(1,round(h*scale))
@@ -45,9 +45,14 @@ class FrameMotion:
             self.grid = x,y
         elif self.frame is not None:
             distance = cv2.absdiff(reduced, self.frame).max(axis=2)
-            self.cut = distance.mean() > 48 and np.count_nonzero(distance>37) > distance.size*.57
+            self.cut = ((guide is not None and guide.cut_at(index)) or
+                        (distance.mean() > 48 and np.count_nonzero(distance>37) > distance.size*.57))
             if not self.cut and min(size) >= 8 and np.any(distance):
                 self.flow = cv2.calcOpticalFlowFarneback(gray, self.gray, None, .5, 3, 17, 3, 5, 1.15, 0)
+                prior = guide.prior(index, size) if guide is not None else None
+                if prior is not None:
+                    motion, confidence = prior
+                    self.flow += (motion-self.flow)*confidence[:, :, None]*.56
                 x,y = self.grid
                 self.maps = x+self.flow[:,:,0], y+self.flow[:,:,1]
         self.frame, self.gray, self.size = reduced, gray, size
@@ -172,8 +177,9 @@ class OutlineContinuity:
 
 
 class Continuity:
-    def __init__(self, options, layer_strengths=()):
+    def __init__(self, options, layer_strengths=(), guide=None):
         self.options = options
+        self.guide = guide
         self.motion = FrameMotion()
         self.outline = OutlineContinuity()
         self.lumas = dict.fromkeys({options.strength, *layer_strengths} - {0})
@@ -182,7 +188,7 @@ class Continuity:
         self.mask_age = {}
 
     def push(self, frame, index, look):
-        self.motion.push(frame)
+        self.motion.push(frame, self.guide, index)
         current = self.motion.gray
         if self.motion.cut:
             self.masks.clear()
@@ -243,11 +249,11 @@ class Continuity:
         return self.masks
 
 
-def make_continuity(look, subjects=()):
+def make_continuity(look, subjects=(), guide=None):
     if look is None:
         return None
     enabled = [layer.look.temporal for layer in subjects if layer.look.temporal.enabled]
-    if not look.temporal.enabled and not enabled:
+    if not look.temporal.enabled and not enabled and guide is None:
         return None
-    return Continuity(look.temporal if look.temporal.enabled else enabled[0],
-                      (options.strength for options in enabled))
+    tuning = look.temporal if look.temporal.enabled or not enabled else enabled[0]
+    return Continuity(tuning, (options.strength for options in enabled), guide)

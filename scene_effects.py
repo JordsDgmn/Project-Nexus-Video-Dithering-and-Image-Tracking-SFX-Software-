@@ -120,7 +120,12 @@ class SceneTracker:
 
         if self.points and self.previous is not None:
             positions = np.float32([point.position for point in self.points]).reshape(-1, 1, 2)
-            moved, good, _ = cv2.calcOpticalFlowPyrLK(self.previous, gray, positions, None, **FLOW)
+            estimate = None
+            flags = 0
+            if continuity is not None and continuity.guide is not None:
+                estimate = np.float32(continuity.motion.move(positions[:, 0]/size)*size).reshape(-1, 1, 2)
+                flags = cv2.OPTFLOW_USE_INITIAL_FLOW
+            moved, good, _ = cv2.calcOpticalFlowPyrLK(self.previous, gray, positions, estimate, flags=flags, **FLOW)
             survivor = []
             if moved is not None:
                 backward, status, _ = cv2.calcOpticalFlowPyrLK(gray, self.previous, moved, None, **FLOW)
