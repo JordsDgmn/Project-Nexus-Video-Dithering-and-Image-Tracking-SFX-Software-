@@ -10,7 +10,7 @@ Project Nexus is a Windows desktop app for image and object tracking in local vi
 
 ### Live Studio build
 
-Open `.nexus-runtime/release/Project Nexus Live Studio v11.exe` and use **Save preset…** or **Load preset…** below the preview. The preset folder starts with **softdots-bright-halftone**, using all four Soft Dots tabs from the supplied screenshots. Presets store the look, style settings, tracking mode, output size, and preview quality. The source video, timeline position, and per-clip tracking selection are picked for each job. Image overlay presets reference the image file.
+Open `.nexus-runtime/release/Project Nexus Live Studio v12.exe` and use **Save preset…** or **Load preset…** below the preview. The preset folder starts with **softdots-bright-halftone**, using all four Soft Dots tabs from the supplied screenshots. Presets store the look, style settings, tracking mode, output size, and preview quality. The source video, timeline position, and per-clip tracking selection are picked for each job. Image overlay presets reference the image file.
 
 **Live controls → Stability → Analyze footage before tracking** checks forward and backward motion across the clip before preview or export. Nexus reuses the local analysis across looks and uses it to guide features, outlines, tracked boxes, and surfaces. The first scan takes time and shows its progress.
 
@@ -28,7 +28,7 @@ Live Studio v2 exports 8-bit H.264 MP4 with a bundled offline FFmpeg encoder. It
 
 Open **Live controls → Isolation**. **Apply effects to** limits the selected look and Global dither to the subject or the background. **Matte view** shows the soft mask, while **Subject cutout** and **Background cutout** fill pixels outside the selected part with the chosen color. Refine improves edge detail and Shrink / expand adjusts coverage. Exports are opaque MP4 files with the fill baked in.
 
-The Windows build uses the official [Robust Video Matting](https://github.com/PeterL1n/RobustVideoMatting) MobileNetV3 model locally through ONNX Runtime. Source builds can run `nexus_models/install-matting.ps1` once to fetch the verified model and install `onnxruntime==1.23.2` in the Nexus environment. Bundle the model and `RVM-LICENSE` under `nexus_models` when packaging. The model is designed for people.
+The Windows build uses the official [Robust Video Matting](https://github.com/PeterL1n/RobustVideoMatting) MobileNetV3 model locally through ONNX Runtime. Source builds can run `nexus_models/install-matting.ps1` once to fetch the verified model and install `onnxruntime==1.23.2` in the Nexus environment. Run `build-nexus.ps1` to package the model, its license, and ONNX Runtime with the Windows app. The model is designed for people.
 
 ### Selective CRT and trail controls
 

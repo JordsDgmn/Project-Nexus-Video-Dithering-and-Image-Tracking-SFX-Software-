@@ -49,7 +49,7 @@ ACCENT = "#78edbe"
 class TrackingApp(TkinterDnD.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Project Nexus — Live Studio v11")
+        self.title("Project Nexus — Live Studio v12")
         self.geometry("1100x780")
         self.minsize(920, 650)
         self.configure(bg=BG)
@@ -63,7 +63,7 @@ class TrackingApp(TkinterDnD.Tk):
         self.health = SessionHealth()
         self.worker = PreviewWorker(self.health.log)
         self.retired_worker = None
-        self.health.log("Session", "Nexus Live Studio v11 started.")
+        self.health.log("Session", "Nexus Live Studio v12 started.")
         self.canvas_picture = None
         self.loading_path = None
         self.buffer_text = None
