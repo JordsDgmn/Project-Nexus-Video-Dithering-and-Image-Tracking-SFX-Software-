@@ -19,7 +19,7 @@ from tkinterdnd2 import DND_FILES, TkinterDnD
 from creative_panel import MODES as CREATIVE_MODES
 from creative_settings import CRT, ETHEREAL, SOFT_ASCII
 from dots_effect import DOTS
-from graphics_panel import TRACKING_MODES, GraphicsPanel, TrackingPanel
+from graphics_panel import TRACKING_MODES, DitherPanel, GraphicsPanel, TrackingPanel
 from graphics_settings import CLEAN, GRAPHIC_MODES
 from nexus_diagnostics import DiagnosticsWindow, clock
 from nexus_presets import (
@@ -58,7 +58,7 @@ class TrackingApp(TkinterDnD.Tk):
         self.anchor = self.box = self.selection = None
         self.result = self.play_job = self.scrub_job = self.preview_poll = None
         self.clip = self.displayed = self.inspector = self.preview_bounds = None
-        self.graphics_panel = self.tracking_panel = None
+        self.graphics_panel = self.dither_panel = self.tracking_panel = None
         self.placing_tile = False
         self.health = SessionHealth()
         self.worker = PreviewWorker(self.health.log)
@@ -137,6 +137,8 @@ class TrackingApp(TkinterDnD.Tk):
         self.inspector_button.pack(side="right", padx=(8, 0))
         self.settings_toggle = self.button(top, "Advanced", self.toggle_settings)
         self.settings_toggle.pack(side="right")
+        self.dither_button = self.button(top, "Dithering", self.open_dither)
+        self.dither_button.pack(side="right", padx=(6, 0))
         self.graphics_button = self.button(top, "Live controls", self.open_graphics)
         self.graphics_button.pack(side="right", padx=(8, 0))
         self.open_button = self.button(top, "Open video…", self.browse)
@@ -292,6 +294,15 @@ class TrackingApp(TkinterDnD.Tk):
             self.graphics_panel.lift()
         if look_settings:
             self.graphics_panel.select_look_settings()
+
+    def open_dither(self):
+        if self.busy:
+            return
+        if self.dither_panel is None:
+            self.dither_panel = DitherPanel(self, self.style.global_dither)
+        else:
+            self.dither_panel.deiconify()
+            self.dither_panel.lift()
 
     def open_tracking(self):
         if self.busy or not self.has_detector():
@@ -511,6 +522,7 @@ class TrackingApp(TkinterDnD.Tk):
 
     def change_effect(self):
         self.graphics_button.configure(state="disabled" if self.busy else "normal")
+        self.dither_button.configure(state="disabled" if self.busy else "normal")
         tracking = self.active_mode in TRACKING_MODES
         self.detector_button.configure(state="normal" if self.has_detector() and not self.busy else "disabled")
         self.update_detector_summary()
@@ -551,6 +563,8 @@ class TrackingApp(TkinterDnD.Tk):
                 getattr(self, field).set(getattr(look, field))
             if self.graphics_panel is not None:
                 self.graphics_panel.synchronize(look)
+            if self.dither_panel is not None:
+                self.dither_panel.synchronize(look.global_dither)
             if self.tracking_panel is not None and self.has_detector():
                 self.tracking_panel.synchronize(look)
             self.change_effect()
@@ -562,6 +576,8 @@ class TrackingApp(TkinterDnD.Tk):
             self.refresh_current()
 
     def capture_settings(self):
+        if self.dither_panel is not None and not self.dither_panel.flush():
+            raise ValueError("Check the settings in Dithering.")
         if self.graphics_panel is not None and not self.graphics_panel.flush():
             raise ValueError("Check the settings in Live controls.")
         if self.tracking_panel is not None and not self.tracking_panel.flush():
@@ -1010,7 +1026,10 @@ class TrackingApp(TkinterDnD.Tk):
             self.graphics_panel.close()
         if self.tracking_panel is not None:
             self.tracking_panel.close()
+        if self.dither_panel is not None:
+            self.dither_panel.close()
         self.graphics_button.configure(state="disabled")
+        self.dither_button.configure(state="disabled")
         self.result = None
         self.busy = True
         self.update_subject_bar()
@@ -1559,6 +1578,8 @@ class TrackingApp(TkinterDnD.Tk):
                 self.graphics_panel.close()
             if self.tracking_panel is not None:
                 self.tracking_panel.close()
+            if self.dither_panel is not None:
+                self.dither_panel.close()
             self.destroy()
 
 

@@ -13,7 +13,7 @@ from graphics_settings import (
     DETECTORS, GRAPHIC_MODES, LINES, MARKS, PATH_MOTIONS, SHAPES, TEXT_SOURCES, VECTORS,
     TEXT_ALIGN, TEXT_CASES, TEXT_FIELDS, TEXT_FONTS, TEXT_ORDERS, TEXT_SPLITS, TEXT_STYLES,
 )
-from look_art import (DITHER_COLORS, DITHER_RANGES, OUTLINE_SHAPES, PATCH_BLENDS, PATCH_RANGES,
+from look_art import (DITHER_COLORS, DITHER_RANGES, GlobalDitherArt, OUTLINE_SHAPES, PATCH_BLENDS, PATCH_RANGES,
                       SAMPLERS, SCENE_LINKS, SCENE_RANGES, SCENE_SHAPES, SCREENS,
                       VECTOR_GEOMETRY, VECTOR_HEADS, VECTOR_RANGES, VECTOR_TIPS)
 from nexus_detection import COLOR_BANDS, COLOR_DETECTORS, POSE_DETECTORS, SEMANTIC_DETECTORS
@@ -127,9 +127,67 @@ class ControlsWindow(tk.Toplevel):
     def flush(self):
         return self.apply() if self.pending is not None else self.valid
 
+    def color_field(self, tab, row, caption, key):
+        self.title_row(tab, row, caption)
+        field = ttk.Frame(tab)
+        field.grid(row=row, column=1, columnspan=2, sticky="w", pady=3)
+        ttk.Entry(field, textvariable=self.variables[key], width=10).pack(side="left")
+        ttk.Button(field, text="Choose…", command=lambda: self.color(key)).pack(side="left", padx=(6, 0))
+
+    def color(self, key):
+        try:
+            _, color = colorchooser.askcolor(self.variables[key].get(), parent=self)
+        except tk.TclError:
+            _, color = colorchooser.askcolor(parent=self)
+        if color:
+            self.variables[key].set(color)
+
     def finish(self):
         if self.flush():
             self.close()
+
+
+class DitherPanel(ControlsWindow):
+    def __init__(self, app, options):
+        super().__init__(app, "Nexus · Dithering", "565x425", (500, 405))
+        self.add_variables(asdict(options))
+        self.content.columnconfigure(1, weight=1)
+        self.build(self.content)
+
+    def build(self, tab):
+        self.toggle(tab, 0, "Enable global dither", "enabled")
+        self.slider(tab, 1, "Overlay opacity %", "opacity", 0, 100)
+        pages = ttk.Notebook(tab)
+        pages.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(5, 0))
+        pattern = ttk.Frame(pages, padding=8)
+        color = ttk.Frame(pages, padding=8)
+        for panel, name in ((pattern, "Pattern & tone"), (color, "Color")):
+            panel.columnconfigure(1, weight=1)
+            pages.add(panel, text=name)
+        self.select(pattern, 0, "Screen", "screen", SCREENS)
+        for row, (key, title) in enumerate((("cell", "Cell size (pixels)"), ("levels", "Tonal levels"),
+                                              ("screen_strength", "Screen strength %"), ("brightness", "Brightness"),
+                                              ("contrast", "Contrast"), ("shadow", "Shadow floor %")), 1):
+            limits = (1, DITHER_RANGES[key][1]) if key == "cell" else DITHER_RANGES[key]
+            self.slider(pattern, row, title, ""+key, *limits)
+        self.toggle(pattern, 7, "Invert tones", "invert")
+        self.select(color, 0, "Palette", "color", DITHER_COLORS)
+        self.color_field(color, 1, "Tint color", "tint")
+        self.color_field(color, 2, "Duotone shadow", "dark_color")
+        self.color_field(color, 3, "Duotone highlight", "light_color")
+        self.note(tab, 3, "Applies to the whole image after the selected look, including any overlay or tracked layers. "
+                          "These settings carry across looks and are saved with presets.")
+
+    def commit(self, values):
+        self.app.apply_controls(global_dither=GlobalDitherArt(**values))
+
+    def synchronize(self, options):
+        self.sync_values(asdict(options))
+
+    def close(self):
+        self.cancel_pending()
+        self.app.dither_panel = None
+        self.destroy()
 
 
 class GraphicsPanel(ControlsWindow):
@@ -177,8 +235,7 @@ class GraphicsPanel(ControlsWindow):
         elif mode in SCENE_STYLE_MODES:
             specific = {"scene_"+key: val for key, val in asdict(look.scene_art).items()}
         stability = {"stable_"+key: val for key, val in asdict(look.temporal).items()}
-        global_dither = {"global_"+key: val for key, val in asdict(look.global_dither).items()}
-        return {**common, **graphic, **finish, **specific, **stability, **global_dither}
+        return {**common, **graphic, **finish, **specific, **stability}
 
     def clear_tabs(self):
         if self.look_panel is not None:
@@ -223,7 +280,9 @@ class GraphicsPanel(ControlsWindow):
             self.text(self.page("Text"))
         self.lighting(self.page("Lighting"))
         self.stability_page(self.page("Stability"))
-        self.global_dither_page(self.page("Global dither"))
+        dither = self.page("Global dither")
+        ttk.Button(dither, text="Open Dithering…", command=self.app.open_dither).grid(row=0, column=0, sticky="w")
+        self.note(dither, 1, "Dithering opens its own window. Ordered dither controls for a selected region stay under Dither.")
         if self.mode in TRACKING_MODES or self.mode in PATCH_MODES or self.mode == DITHER:
             self.detector_page(self.page("Detector"))
         if self.mode == DITHER:
@@ -255,13 +314,6 @@ class GraphicsPanel(ControlsWindow):
                               "1.00 is one rendered pixel. Fractions soften the stroke. "
                               "Density changes how many lines are drawn.")
 
-    def color_field(self, tab, row, caption, key):
-        self.title_row(tab, row, caption)
-        field = ttk.Frame(tab)
-        field.grid(row=row, column=1, columnspan=2, sticky="w", pady=3)
-        ttk.Entry(field, textvariable=self.variables[key], width=10).pack(side="left")
-        ttk.Button(field, text="Choose…", command=lambda: self.color(key)).pack(side="left", padx=(6, 0))
-
     def dither_page(self, tab):
         self.select(tab, 0, "Screen", "dither_screen", SCREENS)
         for row, (key, title) in enumerate((("cell", "Cell size (0 = Auto)"), ("levels", "Tonal levels"),
@@ -287,30 +339,6 @@ class GraphicsPanel(ControlsWindow):
         self.note(tab, 6, "Smoothing dampens small changes. Raise Motion response to follow fast movement "
                           "more closely. Hold carries a target through short misses. Confirm filters brief "
                           "detections in contour and blob-based looks. Intentional animation keeps playing.")
-
-    def global_dither_page(self, tab):
-        self.toggle(tab, 0, "Enable global dither", "global_enabled")
-        self.slider(tab, 1, "Overlay opacity %", "global_opacity", 0, 100)
-        pages = ttk.Notebook(tab)
-        pages.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(5, 0))
-        pattern = ttk.Frame(pages, padding=8)
-        color = ttk.Frame(pages, padding=8)
-        for panel, name in ((pattern, "Pattern & tone"), (color, "Color")):
-            panel.columnconfigure(1, weight=1)
-            pages.add(panel, text=name)
-        self.select(pattern, 0, "Screen", "global_screen", SCREENS)
-        for row, (key, title) in enumerate((("cell", "Cell size (pixels)"), ("levels", "Tonal levels"),
-                                              ("screen_strength", "Screen strength %"), ("brightness", "Brightness"),
-                                              ("contrast", "Contrast"), ("shadow", "Shadow floor %")), 1):
-            limits = (1, DITHER_RANGES[key][1]) if key == "cell" else DITHER_RANGES[key]
-            self.slider(pattern, row, title, "global_"+key, *limits)
-        self.toggle(pattern, 7, "Invert tones", "global_invert")
-        self.select(color, 0, "Palette", "global_color", DITHER_COLORS)
-        self.color_field(color, 1, "Tint color", "global_tint")
-        self.color_field(color, 2, "Duotone shadow", "global_dark_color")
-        self.color_field(color, 3, "Duotone highlight", "global_light_color")
-        self.note(tab, 3, "Applies to the whole image after the selected look, including any overlay or tracked layers. "
-                          "These settings carry across looks and are saved with presets.")
 
     def patch_page(self, tab):
         fields = {
@@ -370,14 +398,6 @@ class GraphicsPanel(ControlsWindow):
                                           filetypes=[("PNG or JPG", "*.png *.jpg *.jpeg")])
         if path:
             self.variables["artwork"].set(path)
-
-    def color(self, key):
-        try:
-            _, color = colorchooser.askcolor(self.variables[key].get(), parent=self)
-        except tk.TclError:
-            _, color = colorchooser.askcolor(parent=self)
-        if color:
-            self.variables[key].set(color)
 
     def marks(self, tab):
         self.select(tab, 0, "Show", "marks", MARKS)
@@ -503,7 +523,7 @@ class GraphicsPanel(ControlsWindow):
         if self.mode == CONTOURS and finish["density"] != look.finish.density:
             values["outline_art"] = replace(look.outline_art, density=100)
         for prefix, field in (("dither_", "dither_art"), ("patch_", "patch_art"), ("scene_", "scene_art"),
-                              ("vector_", "vector_art"), ("stable_", "temporal"), ("global_", "global_dither")):
+                              ("vector_", "vector_art"), ("stable_", "temporal")):
             fields = {key[len(prefix):]: values.pop(key) for key in tuple(values) if key.startswith(prefix)}
             if fields:
                 values[field] = replace(getattr(look, field), **fields)
