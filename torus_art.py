@@ -123,7 +123,9 @@ def render_torus(frame, look, index, fps, tracks=()):
         points, depth = project(*surface(orbit, cross, (distance-.2)*scatter*2.6, noise, options, time, flow))
         for i, (point, z) in enumerate(zip(points, depth)):
             gain = min(1., (.35 + brightness[i]*.65) * (1 + z*.2))
-            color = tuple(map(int, palette[i % len(palette)]*gain))
-            radius = max(1, round(short/660 * (brightness[i]+.45)))
-            cv2.circle(layer, tuple(np.rint(point).astype(int)), radius, color, -1, cv2.LINE_AA)
+            radius = max(1, round(short/660 * (brightness[i]+.45))) * options.particle_size/100
+            coverage = min(1., radius/.7)**2
+            color = tuple(map(int, palette[i % len(palette)]*gain*coverage))
+            cv2.circle(layer, tuple(np.rint(point*32).astype(int)), max(1, round(radius*32)),
+                       color, -1, cv2.LINE_AA, shift=5)
     return layer

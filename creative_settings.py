@@ -139,7 +139,7 @@ TORUS_RANGES = {
     "size": (15, 100), "tube": (8, 75), "lobes": (0, 12), "deform": (0, 100),
     "twist": (-8, 8), "flatten": (20, 150), "seed": (0, 999999),
     "strands": (3, 100), "groups": (1, 16), "grouping": (0, 100),
-    "scatter": (0, 100), "particles": (0, 350), "tilt": (-85, 85),
+    "scatter": (0, 100), "particles": (0, 350), "particle_size": (1, 300), "tilt": (-85, 85),
     "rotation": (-180, 180), "spin": (-150, 150), "flow": (-200, 200),
     "breathe": (0, 100), "backdrop": (0, 100), "x": (0, 100), "y": (0, 100),
     "anchors": (1, 24), "follow": (0, 100), "track_pull": (0, 100), "tethers": (0, 100),
@@ -160,6 +160,7 @@ class TorusArt:
     grouping: int = 68
     scatter: int = 34
     particles: int = 85
+    particle_size: int = 100
     layout: str = "Clusters"
     tilt: int = 48
     rotation: int = -19

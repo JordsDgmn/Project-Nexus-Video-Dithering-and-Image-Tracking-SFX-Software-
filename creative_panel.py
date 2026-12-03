@@ -450,10 +450,11 @@ class CreativePanel(ttk.Frame):
             ("grouping", "Bundle strength %", "Pulls filaments closer to each bundle's center in Clusters."),
             ("scatter", "Scatter %", "Spreads filaments and motes farther from the tube."),
             ("particles", "Floating particles", "Sets the number of points around the ring."),
+            ("particle_size", "Particle size %", "Below 100% the motes shrink to faint subpixel points. Filaments and count stay the same."),
             ("seed", "Random seed", "Reuse this number to get the same variation."),
         ), TORUS_RANGES, start=1)
         ttk.Button(group, text="Shuffle seed", command=lambda: self.vars["seed"].set(randbelow(1000000))).grid(
-            row=7, column=1, sticky="w", pady=8)
+            row=8, column=1, sticky="w", pady=8)
 
         motion = self.page("Motion & color", "Adjust the movement, palette, and brightness of the source footage.")
         self.field(motion, 0, "palette", "Palette", "Custom uses the Effect tint on the Appearance tab.",
