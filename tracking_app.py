@@ -28,6 +28,7 @@ from nexus_presets import (
 )
 from nexus_preview import PREVIEW_QUALITY, AdaptivePreview, PreviewSpec, PreviewWorker
 from preview_health import STAGES, SessionHealth
+from nexus_recent import RecentFiles
 from preview_proxy import PreviewMedia
 from scene_effects import CCTV
 from studio_effects import (
@@ -103,6 +104,7 @@ class TrackingApp(TkinterDnD.Tk):
         self.active_mode, self.active_target = defaults.mode, AUTO
         self.saved_settings = NexusPreset(defaults)
         self.preset_folder = library_path()
+        self.recent_files = RecentFiles()
         self.links = tk.BooleanVar(value=defaults.links)
         self.labels = tk.BooleanVar(value=defaults.labels)
         self.trails = tk.BooleanVar(value=defaults.trails)
@@ -139,6 +141,11 @@ class TrackingApp(TkinterDnD.Tk):
         self.graphics_button.pack(side="right", padx=(8, 0))
         self.open_button = self.button(top, "Open video…", self.browse)
         self.open_button.pack(side="right", padx=(0, 8))
+        self.recent_button = ttk.Menubutton(top, text="Recent", style="Recent.TMenubutton")
+        style.configure("Recent.TMenubutton", padding=(8, 7), font=("Segoe UI", 10))
+        self.recent_menu = tk.Menu(self.recent_button, tearoff=False, postcommand=self.refresh_recent_menu)
+        self.recent_button.configure(menu=self.recent_menu)
+        self.recent_button.pack(side="right", padx=(0, 5))
 
         self.canvas = tk.Canvas(self, bg="#080d17", highlightthickness=1,
                                 highlightbackground="#405270", cursor="crosshair")
@@ -745,6 +752,33 @@ class TrackingApp(TkinterDnD.Tk):
         if path:
             self.load(Path(path))
 
+    def refresh_recent_menu(self):
+        menu = self.recent_menu
+        menu.delete(0, "end")
+        entries = self.recent_files.read()
+        if not entries:
+            menu.add_command(label="No recent videos", state="disabled")
+            return
+        for path in entries:
+            directory = str(path.parent)
+            if len(directory) > 56:
+                directory = "…" + directory[-55:]
+            menu.add_command(label=f"{path.name}  ·  {directory}", command=lambda item=path: self.open_recent(item))
+        menu.add_separator()
+        menu.add_command(label="Clear history", command=self.clear_recent)
+
+    def open_recent(self, path):
+        if not path.is_file():
+            self.status.set(f"Recent video has moved or is unavailable: {path.name}")
+            return
+        self.load(path)
+
+    def clear_recent(self):
+        try:
+            self.recent_files.clear()
+        except OSError as error:
+            self.status.set(f"Could not clear recent files: {error}")
+
     def drop(self, event):
         if self.busy:
             return "refuse_drop"
@@ -781,6 +815,10 @@ class TrackingApp(TkinterDnD.Tk):
         self.clip = clip
         self.adaptive = AdaptivePreview()
         self.source, self.first = clip.path, frame
+        try:
+            self.recent_files.remember(clip.path)
+        except OSError as error:
+            self.health.log("Recent files unavailable", str(error), severity="warning")
         self.subject_layers = [with_settings(layer, box=None) for layer in self.subject_layers]
         self.box = self.result = self.anchor = None
         self.compare.set(False)
@@ -983,6 +1021,7 @@ class TrackingApp(TkinterDnD.Tk):
         self.last_render_look = look
         self.activity = "Preparing export"
         self.open_button.configure(state="disabled")
+        self.recent_button.configure(state="disabled")
         self.settings_toggle.configure(state="disabled")
         for widget in (*self.setting_buttons, *self.setting_combos, self.look_button):
             widget.configure(state="disabled")
@@ -1041,6 +1080,7 @@ class TrackingApp(TkinterDnD.Tk):
             self.render_stats["eta"] = None
             self.activity = "Ready"
             self.open_button.configure(state="normal")
+            self.recent_button.configure(state="normal")
             self.settings_toggle.configure(state="normal")
             for widget in self.setting_combos:
                 widget.configure(state="readonly")
