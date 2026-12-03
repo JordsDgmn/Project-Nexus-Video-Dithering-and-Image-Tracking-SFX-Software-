@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import colorchooser, filedialog, ttk
 
 from creative_panel import MODES as CREATIVE_MODES, TITLES, CreativePanel
-from creative_settings import (CONTOURS, CRT, ETHEREAL, FINISH_RANGES, LIGHT_SCOPES, STROKE_PROFILES,
+from creative_settings import (CONTOURS, CRT, ETHEREAL, FINISH_RANGES, ISOLATION_OUTPUTS, ISOLATION_RANGES, LIGHT_SCOPES, STROKE_PROFILES,
                                SUBJECT_RANGES, TEMPORAL_RANGES, TORUS)
 from dots_effect import DOTS
 from dots_panel import DotsPanel
@@ -235,7 +235,8 @@ class GraphicsPanel(ControlsWindow):
         elif mode in SCENE_STYLE_MODES:
             specific = {"scene_"+key: val for key, val in asdict(look.scene_art).items()}
         stability = {"stable_"+key: val for key, val in asdict(look.temporal).items()}
-        return {**common, **graphic, **finish, **specific, **stability}
+        isolation = {"iso_"+key: val for key, val in asdict(look.isolation).items()}
+        return {**common, **graphic, **finish, **specific, **stability, **isolation}
 
     def clear_tabs(self):
         if self.look_panel is not None:
@@ -280,6 +281,7 @@ class GraphicsPanel(ControlsWindow):
             self.text(self.page("Text"))
         self.lighting(self.page("Lighting"))
         self.stability_page(self.page("Stability"))
+        self.isolation_page(self.page("Isolation"))
         dither = self.page("Global dither")
         ttk.Button(dither, text="Open Dithering…", command=self.app.open_dither).grid(row=0, column=0, sticky="w")
         self.note(dither, 1, "Dithering opens its own window. Ordered dither controls for a selected region stay under Dither.")
@@ -326,6 +328,16 @@ class GraphicsPanel(ControlsWindow):
         self.color_field(tab, 10, "Duotone highlight", "dither_light_color")
         self.note(tab, 11, "Auto cell size uses Pattern size on Appearance. In Tint mode the Effect tint controls color. "
                            "Drag a subject box on frame one, then press Play preview.")
+
+    def isolation_page(self, tab):
+        self.select(tab, 0, "Output", "iso_output", ISOLATION_OUTPUTS)
+        for row, (key, label) in enumerate((("edge", "Shrink / expand edge"),
+                                           ("feather", "Feather"), ("refine", "Edge detail %"),
+                                           ("bias", "Matte coverage")), 1):
+            self.slider(tab, row, label, "iso_"+key, *ISOLATION_RANGES[key])
+        self.color_field(tab, 5, "Cutout fill", "iso_fill")
+        self.note(tab, 6, "The offline AI matte follows people. Matte view shows the mask. Subject cutout "
+                          "fills the background. Background cutout fills the person.")
 
     def stability_page(self, tab):
         self.toggle(tab, 0, "Stabilize across frames", "stable_enabled")
@@ -523,7 +535,7 @@ class GraphicsPanel(ControlsWindow):
         if self.mode == CONTOURS and finish["density"] != look.finish.density:
             values["outline_art"] = replace(look.outline_art, density=100)
         for prefix, field in (("dither_", "dither_art"), ("patch_", "patch_art"), ("scene_", "scene_art"),
-                              ("vector_", "vector_art"), ("stable_", "temporal")):
+                              ("vector_", "vector_art"), ("stable_", "temporal"), ("iso_", "isolation")):
             fields = {key[len(prefix):]: values.pop(key) for key in tuple(values) if key.startswith(prefix)}
             if fields:
                 values[field] = replace(getattr(look, field), **fields)
@@ -544,7 +556,7 @@ class GraphicsPanel(ControlsWindow):
             self.add_variables(values)
             self.build_tabs(look)
             if (self.mode != DITHER and selected in ("Appearance", "Lighting")
-                    or selected in ("Stability", "Global dither")):
+                    or selected in ("Stability", "Isolation", "Global dither")):
                 for tab in self.tabs.tabs():
                     if self.tabs.tab(tab, "text") == selected:
                         self.tabs.select(tab)

@@ -65,6 +65,29 @@ class TemporalArt:
             raise ValueError("Stabilization must be on or off.")
 
 
+ISOLATION_OUTPUTS = ("Composite", "Subject cutout", "Background cutout", "Matte view")
+ISOLATION_RANGES = {"edge": (-30, 30), "feather": (0, 20), "refine": (0, 100), "bias": (-20, 20)}
+
+
+@dataclass(frozen=True)
+class IsolationArt:
+    output: str = "Composite"
+    edge: int = 0
+    feather: int = 0
+    refine: int = 65
+    bias: int = 0
+    fill: str = "#000000"
+
+    def validate(self):
+        check_options(self, {"output": ISOLATION_OUTPUTS})
+        check_ranges(self, ISOLATION_RANGES)
+        check_colors((self.fill,))
+
+    @property
+    def active(self):
+        return self.output != "Composite"
+
+
 STROKE_PROFILES = ("Even", "Slit", "Tapered", "Variable width", "Comet", "Twin rail", "Dotted")
 OUTLINE_MOTION = ("As drawn", "Ripple", "Breath", "Drift", "Jitter", "Trace on")
 OUTLINE_LIGHT = ("Steady", "Pulse", "Chase", "Flicker", "Spark", "Color sweep")

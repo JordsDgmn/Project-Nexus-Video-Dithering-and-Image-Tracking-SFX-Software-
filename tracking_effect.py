@@ -18,6 +18,7 @@ from graphics_settings import needs_scene_tracks
 from nexus_video import H264Writer, verify_h264
 from scene_effects import SCENE_MODES, SceneTracker, paint_scene, transform_track
 from nexus_finish import finish_frame
+from nexus_isolation import PersonMatte, finish_isolation
 from nexus_temporal import make_continuity
 from tracked_dither import apply_global_dither
 from studio_effects import Effect, QUALITY, box_corners, surface_frames
@@ -59,6 +60,7 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
     crt = CRTFrames() if look.mode == CRT else None
     scene = SceneTracker(look.detail, look) if automatic and has_data else None
     continuity = make_continuity(look, subjects)
+    matte = PersonMatte(640) if look.isolation.active else None
 
     media = CollageMedia()
     capture = cv2.VideoCapture(str(source))
@@ -150,6 +152,10 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
                             frame = cv2.resize(frame, render_size, interpolation=cv2.INTER_AREA)
                             if quad is not None:
                                 quad = quad * factors
+                        alpha = None
+                        if matte is not None:
+                            matte.push(frame)
+                            alpha = matte.mask(frame, look.isolation)
                         if subjects:
                             frame = layers.apply(frame, region, factors, continuity)
                         elif automatic:
@@ -169,6 +175,8 @@ def export_track(source, selection, destination, look, planar, cancel, progress,
                         if look.global_dither.enabled and look.global_dither.opacity:
                             sample = continuity.tone(frame) if look.temporal.enabled else frame
                             frame = apply_global_dither(frame, look.global_dither, sample)
+                        if matte is not None:
+                            frame = finish_isolation(frame, alpha, look.isolation)
                         if pad:
                             frame = cv2.copyMakeBorder(frame, 0, padded_size[1] - render_h, 0,
                                                        padded_size[0] - render_w, cv2.BORDER_REPLICATE)

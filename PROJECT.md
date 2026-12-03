@@ -22,6 +22,12 @@ Live Studio v2 exports 8-bit H.264 MP4 with a bundled offline FFmpeg encoder. It
 
 **Live controls** opens a single window for the current look. **Appearance** holds effect opacity, tint, animation speed, and applicable line or pattern settings. Look-specific tabs appear as needed, including Soft Dots, ASCII, Outline, CCTV Studio, and Torus settings. **Advanced** holds tracking and detector setup, layer switches, preset selection, and export size.
 
+### AI person isolation
+
+Open **Live controls → Isolation**. **Matte view** shows the soft mask, while **Subject cutout** and **Background cutout** fill pixels outside the selected part with the chosen color. Refine improves edge detail and Shrink / expand adjusts coverage. Exports are opaque MP4 files with the fill baked in.
+
+The Windows build uses the official [Robust Video Matting](https://github.com/PeterL1n/RobustVideoMatting) MobileNetV3 model locally through ONNX Runtime. Source builds can run `nexus_models/install-matting.ps1` once to fetch the verified model and install `onnxruntime==1.23.2` in the Nexus environment. Bundle the model and `RVM-LICENSE` under `nexus_models` when packaging. The model is designed for people.
+
 ### Vector design, animated outlines, and glow looks
 
 **Motion vectors → Live controls → Vector design** separates stroke profile from arrowhead placement. Try **Slit**, **Variable width**, **Comet**, **Twin rail**, or **Dotted**. Place arrowheads at either end, at both ends, or repeatedly along the path. Set **None** for pure streaks. **Reverse arrowhead direction** turns the heads independently of tracked motion. **Placement along line %** moves the heads inward.

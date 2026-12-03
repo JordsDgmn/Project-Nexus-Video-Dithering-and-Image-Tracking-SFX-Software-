@@ -20,6 +20,7 @@ from graphics_settings import needs_scene_tracks
 from preview_proxy import PreviewMedia, ProxyCancelled, ensure_proxy, open_decoder
 from scene_effects import SCENE_MODES, SceneTracker, paint_scene, transform_track, wants_body_matte
 from nexus_finish import finish_frame
+from nexus_isolation import MATTING_PREROLL, PersonMatte, finish_isolation
 from subject_layers import SubjectEffects, SubjectLayer, scale_box, tracked_subjects
 from studio_effects import Effect, box_corners, surface_frames
 from track import tracked_frames
@@ -165,6 +166,7 @@ class Stream:
         self.soft_ascii = None
         self.crt = CRTFrames() if spec.look is not None and spec.look.mode == CRT else None
         self.continuity = make_continuity(spec.look, spec.subjects)
+        self.matte = PersonMatte(320) if spec.look is not None and spec.look.isolation.active else None
 
     def proxy_factors(self):
         if self.decode_path == self.spec.path or self.spec.media is None:
@@ -189,6 +191,8 @@ class Stream:
         if previous.path != spec.path or (old is None) != (new is None):
             return False
         if new is not None:
+            if old.isolation.active != new.isolation.active:
+                return False
             if old.temporal != new.temporal:
                 return False
             if self.continuity is not None:
@@ -248,10 +252,14 @@ class Stream:
     def paint(self):
         image = self.paint_look()
         look = self.spec.look
-        if look is None or not look.global_dither.enabled or not look.global_dither.opacity:
+        if look is None:
             return image
-        sample = self.continuity.tone(image) if look.temporal.enabled else image
-        return apply_global_dither(image, look.global_dither, sample)
+        if look.global_dither.enabled and look.global_dither.opacity:
+            sample = self.continuity.tone(image) if look.temporal.enabled else image
+            image = apply_global_dither(image, look.global_dither, sample)
+        if self.matte is not None:
+            image = finish_isolation(image, self.matte.mask(self.raw, look.isolation), look.isolation)
+        return image
 
     def paint_look(self):
         frame = self.raw
@@ -307,7 +315,7 @@ class Stream:
                 self.last = timing.run("effect", self.paint)
             return self.last
         seek = None
-        history = PREROLL if self.continuity is not None else 10
+        history = PREROLL if self.continuity is not None else MATTING_PREROLL
         if self.track and (self.tracker is None or target < self.index or target > self.index + 15):
             seek = max(0, target-history)
             self.media.anchors.clear()
@@ -332,9 +340,11 @@ class Stream:
                 seek = max(0, target-max(history, CRT_TAPS-1))
                 self.crt.clear()
         elif not (self.track or self.manual) and (target < self.index or target > self.index+6):
-            seek = max(0, target-history) if self.continuity is not None else target
+            seek = max(0, target-history) if self.continuity is not None or self.matte is not None else target
         if seek is not None and self.continuity is not None:
             self.continuity = make_continuity(self.spec.look, self.spec.subjects)
+        if seek is not None and self.matte is not None:
+            self.matte.reset()
         if seek is not None and not (seek == 0 and self.index == -1):
             timing.run("seek", self.jump, seek)
             timing.seeks += 1
@@ -343,7 +353,8 @@ class Stream:
             if cancelled():
                 raise Superseded
             timing.frames += 1
-            if not (self.track or self.manual or self.crt is not None or self.continuity is not None) and self.index+1 < target:
+            if not (self.track or self.manual or self.crt is not None
+                    or self.continuity is not None or self.matte is not None) and self.index+1 < target:
                 if not timing.run("decode", self.capture.grab):
                     raise EOFError
                 self.index += 1
@@ -360,6 +371,8 @@ class Stream:
             self.original = original
             self.raw = self.last = None
             self.index += 1
+            if self.matte is not None:
+                timing.run("matting", self.matte.push, original)
             if self.continuity is not None:
                 timing.run("tracking", self.continuity.push, original, self.index, self.spec.look)
             if self.crt is not None:
